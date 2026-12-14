@@ -219,6 +219,15 @@ typed() { for _ in $(seq 50); do [ "$(wc -l < "$RELAY_AUTO_DRYRUN" 2>/dev/null |
   [ -z "$output" ]
   run pre Bash '{"command":"git rev-parse --show-toplevel"}'
   [ -z "$output" ]
+  # the form prescribed by skills/handoff/SKILL.md
+  run pre Bash '{"command":"git -C /Users/x/projet rev-parse --show-toplevel"}'
+  [ -z "$output" ]
+  run pre Bash '{"command":"git -C \"/Users/x/mon projet\" rev-parse --show-toplevel"}'
+  [ -z "$output" ]
+  run pre Bash '{"command":"git -C /tmp push"}'
+  [[ "$output" == *deny* ]]
+  run pre Bash '{"command":"git -C /tmp commit -m rev-parse"}'
+  [[ "$output" == *deny* ]]
 }
 
 # --- Wrapper: the session exits, the shell function relaunches it ------------------------------

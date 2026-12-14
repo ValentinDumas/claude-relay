@@ -108,7 +108,7 @@ PNG), d'où 140k + 25k = 165k, sous les 167k de l'auto-compaction. Sur une autre
 `RELAY_GATE_TOKENS` + 25k sous le seuil de compaction.
 
 Après le verrou passent : la skill `handoff`, ses `Read`, les `Write` et `Edit` sous le dossier
-de relais, et les Bash `git rev-parse`, `date`, `pwd`.
+de relais, et les Bash `git rev-parse` (aussi `git -C <dossier> rev-parse`), `date`, `pwd`, sans chaînage.
 
 ## Pannes connues
 

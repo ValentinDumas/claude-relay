@@ -23,6 +23,7 @@ How-to: README.md.
 """
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -44,7 +45,8 @@ HARD_MSG = ("[relay auto] Contexte à ~{k}k, avant l'auto-compaction : lance mai
             "reprise suivent seules.")
 GATE_MSG = ("[relay auto] Contexte à ~{k}k : seuls les appels de la skill handoff passent. Lance "
             "handoff ; l'étape interrompue va en tête de Reste.")
-SAFE_BASH = ("git rev-parse", "date", "pwd")
+# `git -C <dir> rev-parse` is the form skills/handoff/SKILL.md prescribes for <projet>.
+SAFE_BASH = re.compile(r"""(git( -C ("[^"]*"|'[^']*'|\S+))? rev-parse|date|pwd)(\s|$)""")
 TYPE_SCRIPT = """on run argv
   tell application "iTerm2"
     repeat with w in windows
@@ -238,7 +240,7 @@ def handoff_call(tool, data):
         return in_relay or f"{os.sep}handoff{os.sep}" in path
     if tool == "Bash":
         cmd = (data.get("command") or "").strip()
-        return cmd.startswith(SAFE_BASH) and not any(c in cmd for c in ";&|`$<>\n")
+        return bool(SAFE_BASH.match(cmd)) and not any(c in cmd for c in ";&|`$<>\n")
     return False
 
 
