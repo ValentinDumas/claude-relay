@@ -9,6 +9,23 @@ pièges, références.
 Contexte : Claude Code **CLI** dans un terminal, macOS ou Linux, shell bash ou zsh. Ne relaie pas
 dans l'extension IDE, l'app desktop ni claude.ai/code (voir « Pannes connues »).
 
+## En bref
+
+1. **Installer une fois** : `/plugin marketplace add https://github.com/ValentinDumas/claude-relay.git`,
+   `/plugin install relay@claude-relay`, puis la ligne `source` dans `~/.zshrc` (§ Installation).
+2. **Lancer `claude` comme d'habitude**, dans un nouveau terminal.
+3. **Travailler sans y penser** : vers 115k tokens, Claude finit son étape et écrit un relais ;
+   la session redémarre seule et reprend. Sa première réponse annonce la prochaine étape et les
+   pièges : vérifier que c'est la bonne.
+4. **Relayer à la main**, quand on veut repartir propre : `/relay:handoff <suite à faire>`, puis
+   `/clear`.
+5. **Retrouver un relais** : `ls ~/.claude/relay/<projet>/` ; reprise depuis n'importe quel
+   terminal : `claude "Reprends depuis ~/.claude/relay/<projet>/<fichier>.md"`.
+6. **Mettre à jour** : `/plugin marketplace update claude-relay`, `/plugin update
+   relay@claude-relay`, puis un nouveau terminal.
+
+Pas de relais alors que le contexte a grossi : voir « Pannes connues ».
+
 ## Ce qui se passe, sans rien faire
 
 | Contexte | Ce que fait le hook `relay-auto.py`                                |
