@@ -43,7 +43,7 @@ détection des sessions imbriquées cherche un processus nommé `claude`), `pyth
 1. Dans une session Claude Code :
 
    ```
-   /plugin marketplace add <url de ce dépôt>
+   /plugin marketplace add https://github.com/ValentinDumas/claude-relay.git
    /plugin install relay@claude-relay
    ```
 
