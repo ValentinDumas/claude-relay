@@ -1,0 +1,15 @@
+{
+  "name": "relay",
+  "version": "1.0.0",
+  "description": "Automatic relay before auto-compaction: the handoff skill writes the task state to disk, the session exits and a fresh one resumes from that file.",
+  "author": {
+    "name": "vdumas"
+  },
+  "license": "MIT",
+  "keywords": [
+    "context",
+    "compaction",
+    "handoff",
+    "relay"
+  ]
+}

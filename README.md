@@ -1,0 +1,154 @@
+# relay — relais automatique avant l'auto-compaction de Claude Code
+
+Plugin Claude Code. Quand le contexte d'une session approche de l'auto-compaction (~167k tokens
+sur une fenêtre de 200k), Claude écrit l'état de la tâche dans un fichier (skill `handoff`), la
+session sort, et une session vierge repart de ce fichier, sans rien taper. La compaction résume
+la conversation avec perte ; le relais garde ce qui compte : objectif, fait, reste, décisions,
+pièges, références.
+
+Contexte : Claude Code **CLI** dans un terminal, macOS ou Linux, shell bash ou zsh. Ne relaie pas
+dans l'extension IDE, l'app desktop ni claude.ai/code (voir « Pannes connues »).
+
+## Ce qui se passe, sans rien faire
+
+| Contexte | Ce que fait le hook `relay-auto.py`                                |
+|----------|--------------------------------------------------------------------|
+| 115k     | après un outil : « termine l'étape en cours, puis lance handoff »  |
+| 135k     | après un outil, ou en fin de tour : « lance handoff maintenant »   |
+| 140k     | avant un outil : tout est refusé sauf les appels de la handoff     |
+
+Ces alertes ne partent que si une relance est possible : Claude lancé par `claude_relay`, ou
+sous tmux, ou sous iTerm. Ailleurs, le hook se tait, et seul le filet de compaction reste.
+
+Une fois la handoff écrite (`~/.claude/relay/<projet>/<date>-<slug>.md` et son pointeur
+`.pending`), le tour se termine, puis :
+
+1. le hook attend la vraie fin du tour (transcript immobile 3 s) ;
+2. **sous `claude_relay`** (cas normal, tout terminal) : il arrête Claude, la fonction shell le
+   relance avec « Reprends depuis le relay. » dans le même dossier, et le hook `relay-resume.py`
+   injecte le fichier de relais au démarrage ;
+3. **sinon sous tmux** : il tape `/clear` puis la reprise dans le pane ;
+   **sinon sous iTerm** (macOS) : la même chose par AppleScript ;
+4. sinon : rien ; la compaction a lieu, et `relay-on-compact.py` garde son résumé dans
+   `~/.claude/relay/<projet>/<date>-compaction.md`.
+
+La session reprise annonce d'abord la prochaine étape et les pièges : comparer avec l'attendu.
+
+## Installation
+
+Prérequis : Claude Code CLI en installation native (binaire `claude`, pas le paquet npm : la
+détection des sessions imbriquées cherche un processus nommé `claude`), `python3` dans le `PATH`,
+`git`, `ps`. `tmux`, iTerm, `bats` et `jq` sont facultatifs.
+
+1. Dans une session Claude Code :
+
+   ```
+   /plugin marketplace add <url de ce dépôt>
+   /plugin install relay@claude-relay
+   ```
+
+   Ajouter la marketplace par son URL git : elle est alors clonée sous
+   `~/.claude/plugins/marketplaces/claude-relay/`, d'où l'étape 2 source la fonction shell.
+   Ajoutée par un chemin local, elle n'est pas clonée : sourcer alors
+   `<chemin local>/shell/claude-relay.sh`.
+
+2. Dans `~/.zshrc` (ou `~/.bashrc`), charger la fonction de relance, **après** toute fonction
+   `claude` perso :
+
+   ```sh
+   [ -f ~/.claude/plugins/marketplaces/claude-relay/shell/claude-relay.sh ] &&
+     source ~/.claude/plugins/marketplaces/claude-relay/shell/claude-relay.sh
+   ```
+
+   Le fichier définit `claude_relay`, et une fonction `claude` qui l'appelle si aucune n'existe
+   encore. Une fonction `claude` perso qui lance `command claude` **court-circuite** la relance :
+   elle doit appeler `claude_relay "$@"` à la place. Un **alias** `claude` empêche zsh de
+   définir la fonction : le retirer (`unalias claude`) avant la ligne `source`.
+
+3. Recommandé : rester sur une fenêtre de 200k, sur laquelle les seuils sont calés. Dans
+   `~/.claude/settings.json` :
+
+   ```json
+   { "env": { "CLAUDE_CODE_DISABLE_1M_CONTEXT": "1" } }
+   ```
+
+   Avec la fenêtre de 1M, le relais marche aussi, mais part bien avant la compaction.
+
+Ouvrir un nouveau terminal (les hooks d'un plugin ne se chargent qu'au lancement de Claude),
+puis vérifier :
+
+```sh
+ls ~/.claude/plugins/marketplaces/claude-relay/shell/claude-relay.sh   # le fichier existe
+typeset -f claude | grep -c claude_relay                                # au moins 1
+```
+
+Dans Claude, `/plugin` doit lister `relay` comme activé, et `/relay:handoff` doit être proposé.
+
+## Relais à la main
+
+À tout moment : `/relay:handoff` (avec, en argument, ce que fera la prochaine session), puis `/clear`.
+Le contexte vierge recharge le fichier de relais. Depuis un autre terminal, la dernière ligne
+écrite par la handoff donne la commande de reprise.
+
+## Réglages
+
+Variables d'environnement lues par les hooks (bloc `env` de `~/.claude/settings.json` ; effet
+aux sessions lancées ensuite) :
+
+| Variable                 | Défaut  | Rôle                                         |
+|--------------------------|---------|----------------------------------------------|
+| `RELAY_SOFT_TOKENS`      | 115000  | « termine l'étape, puis handoff »            |
+| `RELAY_AUTO_TOKENS`      | 135000  | « handoff maintenant »                       |
+| `RELAY_GATE_TOKENS`      | 140000  | seuls les appels de la handoff passent       |
+| `RELAY_AUTO_IDLE`        | 3       | secondes de transcript immobile avant sortie |
+| `RELAY_AUTO_QUIET_LIMIT` | 120     | secondes avant d'abandonner la sortie        |
+
+Marge : le plus gros saut mesuré pour un seul appel d'outil est de 25k tokens (deux captures
+PNG), d'où 140k + 25k = 165k, sous les 167k de l'auto-compaction. Sur une autre fenêtre, garder
+`RELAY_GATE_TOKENS` + 25k sous le seuil de compaction.
+
+Après le verrou passent : la skill `handoff`, ses `Read`, les `Write` et `Edit` sous le dossier
+de relais, et les Bash `git rev-parse`, `date`, `pwd`.
+
+## Pannes connues
+
+- **Aucun relais, la compaction passe** : extension IDE, app desktop, claude.ai/code, ou terminal
+  sans `claude_relay`, tmux ni iTerm. Le hook n'a aucun moyen de relancer : il ne demande rien.
+  Relais à la main : `/relay:handoff`, puis `/clear`.
+- **`/clear` tapé dans la session au lieu d'une relance** : Claude lancé par `command claude`
+  sous tmux ou iTerm. Le repli par frappe reprend le relais, sans recharger réglages ni hooks.
+- **Le tour reprend après la fin** (un autre hook Stop qui bloque, par exemple) : la sortie
+  attend la fin réelle du tour ; au-delà de 120 s elle abandonne et réessaie au Stop suivant.
+- **Session lancée depuis un dossier parent, puis `cd` dans un sous-dépôt** : sans effet, tout
+  est rangé sous le dossier de lancement (`CLAUDE_PROJECT_DIR`).
+- **`claude` lancé depuis l'outil Bash d'une session** (`claude -p`, evals) : la session
+  imbriquée ne relaie jamais et n'arrête pas la session hôte.
+- **Relance sans les options d'origine** : la relance est `claude "Reprends depuis le relay."`,
+  sans `--model`, `--permission-mode` ni `--add-dir`.
+- **iTerm : rien n'est tapé dans la session** : macOS demande, au premier relais, d'autoriser le
+  terminal à piloter iTerm (Réglages Système › Confidentialité et sécurité › Automatisation). Si
+  la demande est refusée, l'AppleScript échoue sans message : l'autoriser, ou lancer Claude par
+  `claude_relay`.
+- **Fonction shell en retard sur le plugin** : la fonction vient du clone de la marketplace, les
+  hooks du cache de la version installée. Après `/plugin marketplace update claude-relay`, ouvrir
+  un nouveau terminal.
+- **`python3: command not found` dans les hooks** : le `PATH` vu par Claude Code n'a pas
+  `python3` ; l'installer ou l'ajouter au `PATH` du shell qui lance `claude`.
+
+## Désinstaller
+
+`/plugin uninstall relay@claude-relay`, retirer la ligne `source` du `~/.zshrc`, puis, au besoin,
+`rm -r ~/.claude/relay`.
+
+## Développement
+
+```
+skills/handoff/      skill qui écrit le fichier de relais (+ evals/)
+hooks/hooks.json     branchement des hooks
+scripts/             relay-auto.py (alertes, verrou, sortie), relay-resume.py (SessionStart),
+                     relay-on-compact.py (PostCompact)
+shell/               fonction claude_relay
+tests/               contrats bats : bats tests/   (requiert bats et jq)
+```
+
+Licence : MIT.

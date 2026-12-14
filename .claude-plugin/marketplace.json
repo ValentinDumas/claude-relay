@@ -1,0 +1,12 @@
+{
+  "name": "claude-relay",
+  "description": "Automatic relay before Claude Code auto-compaction.",
+  "owner": { "name": "vdumas" },
+  "plugins": [
+    {
+      "name": "relay",
+      "source": "./",
+      "description": "Handoff skill + hooks: relay the session to a fresh one before auto-compaction."
+    }
+  ]
+}
