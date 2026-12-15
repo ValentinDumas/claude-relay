@@ -41,4 +41,5 @@ If the user passed arguments, treat them as the focus of the next session and ta
 Then arm the tool's resume pointer, if it has one, as its reference says.
 
 Finish by printing the path and how to resume (fallback: the command above), nothing else. The
-next session deletes the relay file once the work is delivered.
+resume hook archives the relay file once injected and purges relay files after 7 days: nobody
+deletes it by hand.

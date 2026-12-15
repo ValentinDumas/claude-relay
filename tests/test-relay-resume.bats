@@ -15,9 +15,62 @@ start() { jq -cn --arg c "$PROJ" --arg s "${1:-clear}" '{hook_event_name:"Sessio
   echo "## Objectif" > "$RELAY_ROOT/monprojet/2026-10-27-1600-x.md"
   echo "2026-10-27-1600-x.md" > "$RELAY_ROOT/monprojet/.pending"
   run start
-  [ "$status" -eq 0 ]; [[ "$output" == *'## Objectif'* ]]; [[ "$output" == *'2026-10-27-1600-x.md'* ]]
+  [ "$status" -eq 0 ]; [[ "$output" == *'## Objectif'* ]]
+  [[ "$output" == *'.consumed/2026-10-27-1600-x.md'* ]]
   [ ! -e "$RELAY_ROOT/monprojet/.pending" ]
-  [ -e "$RELAY_ROOT/monprojet/2026-10-27-1600-x.md" ]
+  [ ! -e "$RELAY_ROOT/monprojet/2026-10-27-1600-x.md" ]
+  [ -e "$RELAY_ROOT/monprojet/.consumed/2026-10-27-1600-x.md" ]
+}
+
+@test "archived relay: dated at archiving, so the purge delay runs from the resume" {
+  echo "## Objectif" > "$RELAY_ROOT/monprojet/a.md"
+  touch -t 202001010000 "$RELAY_ROOT/monprojet/a.md"
+  echo "a.md" > "$RELAY_ROOT/monprojet/.pending"
+  start >/dev/null
+  [ -n "$(find "$RELAY_ROOT/monprojet/.consumed/a.md" -mmin -5)" ]
+}
+
+@test "purge: files older than 7 days go, at the root, in .consumed and compaction summaries" {
+  mkdir -p "$RELAY_ROOT/monprojet/.consumed"
+  for f in vieux.md 2020-01-01-0000-compaction.md .consumed/archive.md; do
+    echo x > "$RELAY_ROOT/monprojet/$f"; touch -t 202001010000 "$RELAY_ROOT/monprojet/$f"
+  done
+  echo x > "$RELAY_ROOT/monprojet/recent.md"
+  run start
+  [ "$status" -eq 0 ]
+  [ ! -e "$RELAY_ROOT/monprojet/vieux.md" ]
+  [ ! -e "$RELAY_ROOT/monprojet/2020-01-01-0000-compaction.md" ]
+  [ ! -e "$RELAY_ROOT/monprojet/.consumed/archive.md" ]
+  [ -e "$RELAY_ROOT/monprojet/recent.md" ]
+}
+
+@test "purge: an old file named by .pending is kept, then injected" {
+  echo "## Objectif" > "$RELAY_ROOT/monprojet/a.md"
+  touch -t 202001010000 "$RELAY_ROOT/monprojet/a.md"
+  echo "a.md" > "$RELAY_ROOT/monprojet/.pending"
+  run start
+  [[ "$output" == *'## Objectif'* ]]; [ -e "$RELAY_ROOT/monprojet/.consumed/a.md" ]
+}
+
+@test "purge: also runs at a startup opened by hand" {
+  mkdir -p "$RELAY_ROOT/autre"
+  echo x > "$RELAY_ROOT/autre/vieux.md"; touch -t 202001010000 "$RELAY_ROOT/autre/vieux.md"
+  run start startup
+  [ "$status" -eq 0 ]; [ -z "$output" ]; [ ! -e "$RELAY_ROOT/autre/vieux.md" ]
+}
+
+@test "purge: RELAY_TTL_DAYS=0 disables it" {
+  echo x > "$RELAY_ROOT/monprojet/vieux.md"; touch -t 202001010000 "$RELAY_ROOT/monprojet/vieux.md"
+  RELAY_TTL_DAYS=0 run start
+  [ -e "$RELAY_ROOT/monprojet/vieux.md" ]
+}
+
+@test "purge: an emptied project folder is removed, one holding a .pending is kept" {
+  mkdir -p "$RELAY_ROOT/vide/.consumed" "$RELAY_ROOT/garde"
+  echo x > "$RELAY_ROOT/vide/.consumed/v.md"; touch -t 202001010000 "$RELAY_ROOT/vide/.consumed/v.md"
+  echo "absent.md" > "$RELAY_ROOT/garde/.pending"
+  run start
+  [ ! -e "$RELAY_ROOT/vide" ]; [ -e "$RELAY_ROOT/garde/.pending" ]
 }
 
 @test "second /clear: nothing injected" {

@@ -19,8 +19,10 @@ dans l'extension IDE, l'app desktop ni claude.ai/code (voir « Pannes connues »
    pièges : vérifier que c'est la bonne.
 4. **Relayer à la main**, quand on veut repartir propre : `/relay:handoff <suite à faire>`, puis
    `/clear`.
-5. **Retrouver un relais** : `ls ~/.claude/relay/<projet>/` ; reprise depuis n'importe quel
-   terminal : `claude "Reprends depuis ~/.claude/relay/<projet>/<fichier>.md"`.
+5. **Retrouver un relais** : `ls ~/.claude/relay/<projet>/` (relais repris : `.consumed/`) ;
+   reprise depuis n'importe quel terminal :
+   `claude "Reprends depuis ~/.claude/relay/<projet>/<fichier>.md"`. Rien à supprimer à la main :
+   les fichiers de plus de 7 jours sont purgés (voir ci-dessous).
 6. **Mettre à jour** : `/plugin marketplace update claude-relay`, `/plugin update
    relay@claude-relay`, puis un nouveau terminal.
 
@@ -50,6 +52,12 @@ Une fois la handoff écrite (`~/.claude/relay/<projet>/<date>-<slug>.md` et son 
    `~/.claude/relay/<projet>/<date>-compaction.md`.
 
 La session reprise annonce d'abord la prochaine étape et les pièges : comparer avec l'attendu.
+
+**Nettoyage.** Un relais injecté passe dans `~/.claude/relay/<projet>/.consumed/`, daté de la
+reprise : c'est un secours si la session reprise meurt avant sa propre handoff. À chaque démarrage
+de session, `relay-resume.py` supprime les fichiers de relais (`.consumed/` et résumés de
+compaction compris) de plus de `RELAY_TTL_DAYS` jours (7 par défaut, `0` = jamais), sauf celui que
+nomme un `.pending`, puis retire les dossiers de projet restés vides.
 
 ## Installation
 
