@@ -1,5 +1,6 @@
 # Changelog — handoff
 
+- 2026-12-15 — Pointeur par session : `.pending-<session id>` (id donné par `${CLAUDE_SESSION_ID}` ou par l'avis `[relay auto]`) au lieu d'un `.pending` par projet. Deux sessions du même dépôt se volaient le relais : le Stop de l'une sortait sur le pointeur de l'autre, un `/clear` ailleurs le consommait. La relance retrouve le pointeur par `.resume-<pid du shell>`, le `/clear` par `.sid-<pid de claude>`.
 - 2026-12-15 — Repli tmux ou iTerm : chaque ligne tapée est précédée d'un ctrl-U. Le `/clear` du relais se collait au prompt que l'user tapait et partait avec lui (session `06232b0f`, relay jamais repris). L'écriture de `.pending` par `printf … > <relais>/…` ne déclenche plus d'avis « lance handoff » juste après la handoff.
 - 2026-12-15 — Relais repris archivé dans `<projet>/.consumed/` par `relay-resume.py`, fichiers de plus de 7 jours purgés à chaque SessionStart (`RELAY_TTL_DAYS`). La consigne « supprimer le fichier une fois le travail livré » adressée au modèle disparaît : il l'oubliait, ou le mode auto refusait le `rm` (40 fichiers accumulés au 2026-12-15).
 - 2026-12-15 — Relay demandé par un avis `[relay auto]` : écrit dans le dossier que nomme l'avis. En worktree, le « Primary working directory » pointait ailleurs que les hooks (deux relais ratés le 2026-12-14).

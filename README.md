@@ -40,12 +40,13 @@ Ces alertes ne partent que si une relance est possible : Claude lancé par `clau
 sous tmux, ou sous iTerm. Ailleurs, le hook se tait, et seul le filet de compaction reste.
 
 Une fois la handoff écrite (`~/.claude/relay/<projet>/<date>-<slug>.md` et son pointeur
-`.pending`), le tour se termine, puis :
+`.pending-<session id>`), le tour se termine, puis :
 
 1. le hook attend la vraie fin du tour (transcript immobile 3 s) ;
 2. **sous `claude_relay`** (cas normal, tout terminal) : il arrête Claude, la fonction shell le
    relance avec « Reprends depuis le relay. » dans le même dossier, et le hook `relay-resume.py`
-   injecte le fichier de relais au démarrage ;
+   injecte le fichier de relais au démarrage (chemin du pointeur noté dans
+   `~/.claude/relay/.resume-<pid du shell>`) ;
 3. **sinon sous tmux** : il vide la ligne de saisie (ctrl-U), puis tape `/clear` et la reprise
    dans le pane ;
    **sinon sous iTerm** (macOS) : la même chose par AppleScript ;
@@ -54,11 +55,18 @@ Une fois la handoff écrite (`~/.claude/relay/<projet>/<date>-<slug>.md` et son 
 
 La session reprise annonce d'abord la prochaine étape et les pièges : comparer avec l'attendu.
 
+**Une session, un pointeur.** Le pointeur porte l'id de la session qui l'écrit : deux sessions
+ouvertes sur le même dépôt (ou sur deux dépôts de même nom) ne se prennent jamais leur relais.
+Après un `/clear`, Claude change d'id de session sans changer de processus ; `relay-resume.py`
+retrouve l'ancien id dans `~/.claude/relay/.sid-<pid de claude>`, qu'il tient à jour à chaque
+démarrage de session.
+
 **Nettoyage.** Un relais injecté passe dans `~/.claude/relay/<projet>/.consumed/`, daté de la
 reprise : c'est un secours si la session reprise meurt avant sa propre handoff. À chaque démarrage
 de session, `relay-resume.py` supprime les fichiers de relais (`.consumed/` et résumés de
-compaction compris) de plus de `RELAY_TTL_DAYS` jours (7 par défaut, `0` = jamais), sauf celui que
-nomme un `.pending`, puis retire les dossiers de projet restés vides.
+compaction compris), pointeurs et `.resume-*` de plus de `RELAY_TTL_DAYS` jours (7 par défaut,
+`0` = jamais), sauf le relais que nomme un pointeur encore valide, et les `.sid-*` d'un processus
+terminé, puis retire les dossiers de projet restés vides.
 
 ## Installation
 
@@ -135,7 +143,7 @@ PNG), d'où 140k + 25k = 165k, sous les 167k de l'auto-compaction. Sur une autre
 
 Après le verrou passent : la skill `handoff`, ses `Read`, les `Write` et `Edit` sous le dossier
 de relais, les Bash `git rev-parse` (aussi `git -C <dossier> rev-parse`), `date`, `pwd`, sans
-chaînage, et l'écriture du pointeur `printf … > <relais>/…/.pending` (suivie au besoin de
+chaînage, et l'écriture du pointeur `printf … > <relais>/…/.pending-<id>` (suivie au besoin de
 `&& cat` du même fichier).
 
 ## Pannes connues
@@ -155,7 +163,7 @@ chaînage, et l'écriture du pointeur `printf … > <relais>/…/.pending` (suiv
   est rangé sous le dossier de lancement (`CLAUDE_PROJECT_DIR`).
 - **Session passée en worktree** (`EnterWorktree`) : `CLAUDE_PROJECT_DIR` reste le dépôt
   d'origine, le « Primary working directory » du modèle devient le worktree. Chaque avis
-  `[relay auto]` nomme donc le dossier où écrire relay et `.pending`. Après un `/handoff` manuel,
+  `[relay auto]` nomme donc le dossier du relay et le chemin du pointeur. Après un `/handoff` manuel,
   la reprise cherche le pointeur du dépôt d'origine, puis celui du worktree.
 - **Fichier `-compaction.md` alors que la session n'a pas compacté** : la compaction d'un
   sous-agent ne l'écrit plus (depuis la 1.0.2).

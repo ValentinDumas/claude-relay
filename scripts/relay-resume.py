@@ -1,12 +1,19 @@
-"""SessionStart (clear, compact, startup) — after `/handoff` then `/clear`, a compaction, or a
-relaunch by the shell function `claude_relay` (startup with RELAY_RESUME=1, see relay-auto.py),
-injects the pending relay file. A startup opened by hand leaves the pointer alone.
+"""SessionStart (startup, clear, compact, resume) — after `/handoff` then `/clear`, a compaction,
+or a relaunch by the shell function `claude_relay` (startup with RELAY_RESUME=1, see
+relay-auto.py), injects the relay file of the session being replaced, never another one's. A
+startup opened by hand leaves every pointer alone.
 
-`/handoff` writes `~/.claude/relay/<projet>/.pending` holding the relay file name; this hook
-consumes it once, so a later `/clear` starts empty. `<projet>` = basename of the git toplevel of
-the launch folder (CLAUDE_PROJECT_DIR, which a `cd` in the Bash tool does not move), else of the
-folder itself, as in the handoff skill. Without a pointer there, the one of the event's cwd
-(a worktree session, whose manual handoff keys on the worktree) is used.
+`/handoff` writes `~/.claude/relay/<projet>/.pending-<session_id>` holding the relay file name;
+this hook consumes it once, so a later `/clear` starts empty. `<projet>` = basename of the git
+toplevel of the launch folder (CLAUDE_PROJECT_DIR, which a `cd` in the Bash tool does not move),
+else of the folder itself, as in the handoff skill. Without a pointer there, the one of the
+event's cwd (a worktree session, whose manual handoff keys on the worktree) is used.
+
+Which session is replaced:
+- relaunch: relay-auto.py wrote the pointer path in `<relay>/.resume-<RELAY_WRAPPER_PID>`, which
+  the relaunched claude inherits;
+- `/clear` gives a new session id in the same process: every SessionStart records the session id
+  in `<relay>/.sid-<claude pid>`, so the previous one is still known.
 
 The injected relay moves to `<projet>/.consumed/`, dated at that moment: a backup if the resumed
 session dies before its own handoff. On every SessionStart, before anything else, relay files
@@ -30,24 +37,55 @@ def project(cwd):
     return os.path.basename(top or cwd.rstrip("/"))
 
 
+def claude_pid():
+    """Pid of the claude process running this hook: the same before and after a `/clear`."""
+    pid = os.getppid()
+    while pid > 1:
+        out = subprocess.run(["ps", "-o", "ppid=,comm=", "-p", str(pid)],
+                             capture_output=True, text=True).stdout.split(None, 1)
+        if len(out) < 2:
+            break
+        if os.path.basename(out[1].strip()) == "claude":
+            return pid
+        pid = int(out[0])
+    return 0
+
+
+def alive(pid):
+    try:
+        os.kill(int(pid), 0)
+    except (ValueError, ProcessLookupError):
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
 def purge():
     if TTL_DAYS <= 0 or not os.path.isdir(RELAY_ROOT):
         return
     limit = time.time() - TTL_DAYS * 86400
+    for e in os.scandir(RELAY_ROOT):
+        if e.is_file() and (e.name.startswith(".resume-") and e.stat().st_mtime < limit
+                            or e.name.startswith(".sid-") and not alive(e.name[5:])):
+            os.remove(e.path)
     for proj in os.scandir(RELAY_ROOT):
         if not proj.is_dir():
             continue
-        try:
-            with open(os.path.join(proj.path, ".pending")) as f:
-                kept = f.read().strip()
-        except OSError:
-            kept = None
+        kept = set()
+        for e in os.scandir(proj.path):
+            if e.is_file() and e.name.startswith(".pending"):
+                if e.stat().st_mtime < limit:
+                    os.remove(e.path)
+                    continue
+                with open(e.path) as f:
+                    kept.add(f.read().strip())
         for folder in (os.path.join(proj.path, ".consumed"), proj.path):
             if not os.path.isdir(folder):
                 continue
             for e in os.scandir(folder):
                 if (e.is_file() and e.name.endswith(".md") and e.stat().st_mtime < limit
-                        and not (folder == proj.path and e.name == kept)):
+                        and not (folder == proj.path and e.name in kept)):
                     os.remove(e.path)
             try:
                 os.rmdir(folder)  # only if empty
@@ -55,17 +93,46 @@ def purge():
                 pass
 
 
+def replaced_pointer(event):
+    """Pointer of the session this one replaces, None if there is none."""
+    source = event.get("source")
+    sid_file = os.path.join(RELAY_ROOT, f".sid-{claude_pid()}")
+    try:
+        with open(sid_file) as f:
+            previous = f.read().strip()
+    except OSError:
+        previous = ""
+    os.makedirs(RELAY_ROOT, exist_ok=True)
+    with open(sid_file, "w") as f:
+        f.write(event.get("session_id", ""))
+    if source == "startup":
+        if os.environ.get("RELAY_RESUME") != "1":
+            return None
+        resume = os.path.join(RELAY_ROOT, f".resume-{os.environ.get('RELAY_WRAPPER_PID', '')}")
+        if not os.path.isfile(resume):
+            return None
+        with open(resume) as f:
+            path = f.read().strip()
+        os.remove(resume)
+        return path
+    if source not in ("clear", "compact"):
+        return None
+    cwd = os.environ.get("CLAUDE_PROJECT_DIR") or event.get("cwd") or os.getcwd()
+    # Session in a worktree: a manual /handoff keys on the worktree, not CLAUDE_PROJECT_DIR.
+    folders = [project(cwd)] + ([project(event["cwd"])] if event.get("cwd") else [])
+    for folder in folders:
+        for sid in (previous, event.get("session_id")):
+            path = os.path.join(RELAY_ROOT, folder, f".pending-{sid}")
+            if sid and os.path.isfile(path):
+                return path
+    return None
+
+
 def main():
     purge()
     event = json.load(sys.stdin)
-    if event.get("source") == "startup" and os.environ.get("RELAY_RESUME") != "1":
-        return
-    cwd = os.environ.get("CLAUDE_PROJECT_DIR") or event.get("cwd") or os.getcwd()
-    pending = os.path.join(RELAY_ROOT, project(cwd), ".pending")
-    if not os.path.isfile(pending) and event.get("cwd"):
-        # Session in a worktree: a manual /handoff keys on the worktree, not CLAUDE_PROJECT_DIR.
-        pending = os.path.join(RELAY_ROOT, project(event["cwd"]), ".pending")
-    if not os.path.isfile(pending):
+    pending = replaced_pointer(event)
+    if not pending or not os.path.isfile(pending):
         return
     with open(pending) as f:
         relay = os.path.join(os.path.dirname(pending), f.read().strip())

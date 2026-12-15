@@ -7,13 +7,14 @@ its end:
 - PreToolUse past RELAY_GATE_TOKENS (140k): every tool denied except what the handoff needs
   (Skill handoff, its Read, Write/Edit under the relay folder, Bash `git rev-parse`, `date`, `pwd`).
   140k + the largest measured jump between two calls (25k) stays under 167k.
-Once the `handoff` skill has armed `.pending`, the next Stop leaves the session, through a
+Once the `handoff` skill has armed this session's pointer `.pending-<session_id>` (never another
+session's: two sessions of one project each keep their own), the next Stop leaves the session, through a
 detached child that waits for the turn to be really over (last message `end_turn`, transcript
 quiet), else gives up and keeps the marker for the next Stop:
 - under the shell function `claude_relay` (`shell/claude-relay.sh`, which exports
-  RELAY_WRAPPER_PID): writes `<relay>/.relaunch-<pid>` then sends SIGTERM to claude; the function
-  relaunches `claude` on the resume prompt, `relay-resume.py` (SessionStart startup) injects the
-  relay. Any terminal. A claude nested in the session (its Bash tool) never kills the outer one.
+  RELAY_WRAPPER_PID): writes `<relay>/.resume-<pid>` (path of the pointer), `<relay>/.relaunch-<pid>`,
+  then sends SIGTERM to claude; the function relaunches `claude` on the resume prompt,
+  `relay-resume.py` (SessionStart startup) injects the relay that `.resume-<pid>` points to. Any terminal. A claude nested in the session (its Bash tool) never kills the outer one.
 - else under tmux: types `/clear` then the resume prompt into this pane (`tmux send-keys`);
 - else under iTerm: the same into this iTerm session (AppleScript);
 - else: nothing; compaction and relay-on-compact.py remain.
@@ -39,18 +40,19 @@ DRYRUN = os.environ.get("RELAY_AUTO_DRYRUN")  # tests: append typed lines / kill
 TAIL_BYTES = 512 * 1024
 RESUME = "Reprends depuis le relay."
 # Each notice names the relay folder: in a worktree the model's « Primary working directory »
-# differs from CLAUDE_PROJECT_DIR, and a `.pending` written elsewhere is never seen by the Stop.
+# differs from CLAUDE_PROJECT_DIR, and a pointer written elsewhere is never seen by the Stop.
+# The pointer {p} carries the session id: another session's pointer never triggers this one's exit.
 SOFT_MSG = ("[relay auto] Contexte à ~{k}k : termine l'étape en cours sans en ouvrir une autre, "
-            "puis lance la skill handoff, sans question, relay et `.pending` dans {d}. La sortie "
+            "puis lance la skill handoff, sans question, relay dans {d}, pointeur {p}. La sortie "
             "et la reprise suivent seules.")
 HARD_MSG = ("[relay auto] Contexte à ~{k}k, avant l'auto-compaction : lance maintenant la skill "
-            "handoff, sans question ni autre travail, relay et `.pending` dans {d}, puis termine "
+            "handoff, sans question ni autre travail, relay dans {d}, pointeur {p}, puis termine "
             "le tour. La sortie et la reprise suivent seules.")
 GATE_MSG = ("[relay auto] Contexte à ~{k}k : seuls les appels de la skill handoff passent. Lance "
-            "handoff, relay et `.pending` dans {d} ; l'étape interrompue va en tête de Reste.")
+            "handoff, relay dans {d}, pointeur {p} ; l'étape interrompue va en tête de Reste.")
 # `git -C <dir> rev-parse` is the form skills/handoff/SKILL.md prescribes for <projet>.
 SAFE_BASH = re.compile(r"""(git( -C ("[^"]*"|'[^']*'|\S+))? rev-parse|date|pwd)(\s|$)""")
-# The skill arming `.pending` through Bash: `printf '%s\n' <file> > <path>`, then maybe `&& cat <path>`.
+# The skill arming its pointer through Bash: `printf '%s\n' <file> > <path>`, then maybe `&& cat <path>`.
 PENDING_BASH = re.compile(r"""(?:printf|echo) [^;&|`$<>\n]*> *(\S+)(?: *&& *cat +(\S+))?""")
 TYPE_SCRIPT = """on run argv
   tell application "iTerm2"
@@ -184,7 +186,11 @@ def type_line(kind, session, text):
                    capture_output=True, timeout=30)
 
 
-def leave(kind, target, transcript, wrapper, marker, since):
+def pointer(event):
+    return os.path.join(relay_folder(event), f".pending-{event.get('session_id', 'x')}")
+
+
+def leave(kind, target, transcript, wrapper, marker, since, pending):
     """Detached child: once the turn is over, exits (wrapper) or clears (iTerm) the session."""
     if not wait_turn_over(transcript):
         mark(marker, "hard", since)  # turn went on: the next Stop retries
@@ -194,6 +200,8 @@ def leave(kind, target, transcript, wrapper, marker, since):
         time.sleep(IDLE_S)
         type_line(kind, target, RESUME)
         return
+    with open(os.path.join(RELAY_ROOT, f".resume-{wrapper}"), "w") as f:
+        f.write(pending)  # the relaunched claude inherits RELAY_WRAPPER_PID: relay-resume.py reads it
     open(os.path.join(RELAY_ROOT, f".relaunch-{wrapper}"), "w").close()
     if DRYRUN:
         with open(DRYRUN, "a") as f:
@@ -219,7 +227,8 @@ def spawn_leave(event, marker, since):
     if not target:
         return
     subprocess.Popen([sys.executable, "-S", __file__, "--leave", kind, str(target),
-                      event.get("transcript_path") or "", wrapper or "-", marker, str(since)],
+                      event.get("transcript_path") or "", wrapper or "-", marker, str(since),
+                      pointer(event)],
                      start_new_session=True, stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
@@ -279,13 +288,15 @@ def main():
             print(json.dumps({"hookSpecificOutput": {
                 "hookEventName": "PreToolUse", "permissionDecision": "deny",
                 "permissionDecisionReason": GATE_MSG.format(
-                    k=tokens // 1000, d=relay_folder(event))}}, ensure_ascii=False))
+                    k=tokens // 1000, d=relay_folder(event), p=pointer(event))}},
+                ensure_ascii=False))
         return
     if name == "PostToolUse" and (tokens < SOFT or handoff_call(event.get("tool_name"),
                                                                  event.get("tool_input") or {})):
         return
     folder = relay_folder(event)
     marker = os.path.join(folder, f".auto-{event.get('session_id', 'x')}")
+    pending = pointer(event)
     level, since = read_level(marker)
     if (level is None and tokens < HARD) and name == "Stop":
         return
@@ -295,16 +306,15 @@ def main():
         if tokens >= HARD and level != "hard":
             mark(marker, "hard", since)
             print(json.dumps({"decision": "block", "reason": HARD_MSG.format(
-                k=tokens // 1000, d=folder)}, ensure_ascii=False))
+                k=tokens // 1000, d=folder, p=pending)}, ensure_ascii=False))
         elif level is None:
             mark(marker, "soft", since)
             print(json.dumps({"hookSpecificOutput": {
                 "hookEventName": "PostToolUse",
-                "additionalContext": SOFT_MSG.format(k=tokens // 1000, d=folder)}},
+                "additionalContext": SOFT_MSG.format(k=tokens // 1000, d=folder, p=pending)}},
                 ensure_ascii=False))
         return
     # Stop
-    pending = os.path.join(folder, ".pending")
     if level and os.path.isfile(pending) and os.path.getmtime(pending) >= since:
         os.remove(marker)
         spawn_leave(event, marker, since)
@@ -312,12 +322,12 @@ def main():
     if level == "hard" or tokens < HARD:
         return
     mark(marker, "hard", since)
-    print(json.dumps({"decision": "block", "reason": HARD_MSG.format(k=tokens // 1000, d=folder)},
-                     ensure_ascii=False))
+    print(json.dumps({"decision": "block", "reason": HARD_MSG.format(
+        k=tokens // 1000, d=folder, p=pending)}, ensure_ascii=False))
 
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--leave"]:
-        leave(*sys.argv[2:8])
+        leave(*sys.argv[2:9])
     else:
         main()

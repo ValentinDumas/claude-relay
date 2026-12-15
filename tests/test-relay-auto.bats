@@ -38,7 +38,7 @@ typed() { for _ in $(seq 50); do [ "$(wc -l < "$RELAY_AUTO_DRYRUN" 2>/dev/null |
 @test "handoff armed: /clear then resume typed into the iTerm session" {
   usage 2000
   stop
-  echo "x.md" > "$RELAY_ROOT/monprojet/.pending"
+  echo "x.md" > "$RELAY_ROOT/monprojet/.pending-s1"
   run stop
   [ "$status" -eq 0 ]; [ -z "$output" ]; [ ! -e "$RELAY_ROOT/monprojet/.auto-s1" ]
   typed 2
@@ -67,7 +67,7 @@ typed() { for _ in $(seq 50); do [ "$(wc -l < "$RELAY_AUTO_DRYRUN" 2>/dev/null |
 @test "turn resumed after the Stop (stop-gate): nothing typed, marker restored" {
   usage 2000
   stop
-  echo "x.md" > "$RELAY_ROOT/monprojet/.pending"
+  echo "x.md" > "$RELAY_ROOT/monprojet/.pending-s1"
   usage 2000 tool_use
   stop
   sleep 3.5
@@ -78,7 +78,7 @@ typed() { for _ in $(seq 50); do [ "$(wc -l < "$RELAY_AUTO_DRYRUN" 2>/dev/null |
   export TMUX_PANE=%7
   usage 2000
   stop
-  echo "x.md" > "$RELAY_ROOT/monprojet/.pending"
+  echo "x.md" > "$RELAY_ROOT/monprojet/.pending-s1"
   stop
   typed 2
   [ "$(sed -n 1p "$RELAY_AUTO_DRYRUN")" = "%7 /clear" ]
@@ -92,7 +92,7 @@ typed() { for _ in $(seq 50); do [ "$(wc -l < "$RELAY_AUTO_DRYRUN" 2>/dev/null |
   export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
   usage 2000
   stop
-  echo "x.md" > "$RELAY_ROOT/monprojet/.pending"
+  echo "x.md" > "$RELAY_ROOT/monprojet/.pending-s1"
   stop
   for _ in $(seq 50); do [ "$(wc -l < "$LOG" 2>/dev/null || echo 0)" -ge 6 ] && break; sleep 0.1; done
   [ "$(sed -n 1p "$LOG")" = "send-keys -t %7 C-u" ]
@@ -108,7 +108,7 @@ typed() { for _ in $(seq 50); do [ "$(wc -l < "$RELAY_AUTO_DRYRUN" 2>/dev/null |
   export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
   usage 2000
   stop
-  echo "x.md" > "$RELAY_ROOT/monprojet/.pending"
+  echo "x.md" > "$RELAY_ROOT/monprojet/.pending-s1"
   stop
   for _ in $(seq 50); do [ -s "$LOG" ] && break; sleep 0.1; done
   grep -q 'write text (character id 21) without newline' "$LOG"
@@ -150,7 +150,7 @@ typed() { for _ in $(seq 50); do [ "$(wc -l < "$RELAY_AUTO_DRYRUN" 2>/dev/null |
 @test "soft notice then handoff written: the Stop relays without blocking" {
   usage 900 tool_use
   post
-  echo "x.md" > "$RELAY_ROOT/monprojet/.pending"
+  echo "x.md" > "$RELAY_ROOT/monprojet/.pending-s1"
   usage 900
   run stop
   [ -z "$output" ]
@@ -161,7 +161,7 @@ typed() { for _ in $(seq 50); do [ "$(wc -l < "$RELAY_AUTO_DRYRUN" 2>/dev/null |
 @test "turn relaunched by a hook after end_turn, model still silent: nothing typed, marker kept" {
   usage 2000
   stop
-  echo "x.md" > "$RELAY_ROOT/monprojet/.pending"
+  echo "x.md" > "$RELAY_ROOT/monprojet/.pending-s1"
   echo '{"type":"user","message":{"role":"user","content":"Stop hook feedback: tests red"}}' >> "$T"
   stop
   sleep 3.5
@@ -173,7 +173,7 @@ typed() { for _ in $(seq 50); do [ "$(wc -l < "$RELAY_AUTO_DRYRUN" 2>/dev/null |
   git init -q "$PROJ/sous-depot"
   usage 900 tool_use
   post_with ". + {cwd:\"$PROJ/sous-depot\"}"
-  echo "x.md" > "$RELAY_ROOT/monprojet/.pending"
+  echo "x.md" > "$RELAY_ROOT/monprojet/.pending-s1"
   post
   usage 900
   run stop
@@ -184,8 +184,8 @@ typed() { for _ in $(seq 50); do [ "$(wc -l < "$RELAY_AUTO_DRYRUN" 2>/dev/null |
 }
 
 @test "pointer older than this session's notice (manual handoff, other session): no exit" {
-  echo "old.md" > "$RELAY_ROOT/monprojet/.pending"
-  touch -t 202601010000 "$RELAY_ROOT/monprojet/.pending"
+  echo "old.md" > "$RELAY_ROOT/monprojet/.pending-s1"
+  touch -t 202601010000 "$RELAY_ROOT/monprojet/.pending-s1"
   usage 900 tool_use
   post
   usage 900
@@ -195,10 +195,21 @@ typed() { for _ in $(seq 50); do [ "$(wc -l < "$RELAY_AUTO_DRYRUN" 2>/dev/null |
   [ ! -e "$RELAY_AUTO_DRYRUN" ]
 }
 
+@test "pointer of another session of the same project: no exit, the notice names this session's" {
+  usage 2000
+  run stop
+  [[ "$output" == *"$RELAY_ROOT/monprojet/.pending-s1"* ]]
+  echo "x.md" > "$RELAY_ROOT/monprojet/.pending-s2"
+  run stop
+  [ -z "$output" ]
+  sleep 1
+  [ ! -e "$RELAY_AUTO_DRYRUN" ]; [ -e "$RELAY_ROOT/monprojet/.auto-s1" ]
+}
+
 @test "notice, turn goes on, retry: the pointer written after the notice still relays" {
   usage 2000
   stop
-  echo "x.md" > "$RELAY_ROOT/monprojet/.pending"
+  echo "x.md" > "$RELAY_ROOT/monprojet/.pending-s1"
   usage 2000 tool_use
   stop
   sleep 3.5
@@ -216,7 +227,7 @@ typed() { for _ in $(seq 50); do [ "$(wc -l < "$RELAY_AUTO_DRYRUN" 2>/dev/null |
 
 @test "post-tool, hard threshold crossed by the Bash write of .pending: no block" {
   usage 1100 tool_use
-  P="$RELAY_ROOT/monprojet/.pending"
+  P="$RELAY_ROOT/monprojet/.pending-s1"
   run post_with --arg c "printf '%s\\n' x.md > $P && cat $P" '. + {tool_name:"Bash", tool_input:{command:$c}}'
   [[ "$output" != *'"decision"'* ]]
 }
@@ -235,7 +246,7 @@ typed() { for _ in $(seq 50); do [ "$(wc -l < "$RELAY_AUTO_DRYRUN" 2>/dev/null |
   nested() { "$BATS_TEST_TMPDIR/claude" -c "bash -c \"'$BATS_TEST_TMPDIR/claude' '$BATS_TEST_TMPDIR/hook.sh'; true\"; true"; }
   run nested
   [ -z "$output" ]
-  echo "x.md" > "$RELAY_ROOT/monprojet/.pending"
+  echo "x.md" > "$RELAY_ROOT/monprojet/.pending-s1"
   nested
   sleep 1
   [ ! -e "$RELAY_AUTO_DRYRUN" ]
@@ -303,19 +314,20 @@ wrapper_script() {
   unset ITERM_SESSION_ID
   usage 2000
   wrapper_script direct
-  echo "x.md" > "$RELAY_ROOT/monprojet/.pending"
+  echo "x.md" > "$RELAY_ROOT/monprojet/.pending-s1"
   run wrapper_script direct
   [ -z "$output" ]
   typed 1
   [[ "$(cat "$RELAY_AUTO_DRYRUN")" == KILL* ]]
   ls "$RELAY_ROOT"/.relaunch-* >/dev/null
+  [ "$(cat "$RELAY_ROOT"/.resume-*)" = "$RELAY_ROOT/monprojet/.pending-s1" ]
 }
 
 @test "wrapper: a claude nested inside the session never kills the outer one" {
   unset ITERM_SESSION_ID
   usage 2000
   wrapper_script nested
-  echo "x.md" > "$RELAY_ROOT/monprojet/.pending"
+  echo "x.md" > "$RELAY_ROOT/monprojet/.pending-s1"
   wrapper_script nested
   sleep 1
   [ ! -e "$RELAY_AUTO_DRYRUN" ]

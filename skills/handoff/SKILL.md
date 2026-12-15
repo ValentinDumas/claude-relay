@@ -38,7 +38,8 @@ Sections, in this order, each short; write every one, `—` when it has nothing:
 
 If the user passed arguments, treat them as the focus of the next session and tailor the file.
 
-Then arm the tool's resume pointer, if it has one, as its reference says.
+Then arm the tool's resume pointer, if it has one, as its reference says. Session id, for tools
+that key the pointer on it: `${CLAUDE_SESSION_ID}`.
 
 Finish by printing the path and how to resume (fallback: the command above), nothing else. The
 resume hook archives the relay file once injected and purges relay files after 7 days: nobody

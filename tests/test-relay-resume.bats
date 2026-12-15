@@ -9,15 +9,15 @@ setup() {
   mkdir -p "$PROJ" "$RELAY_ROOT/monprojet"
 }
 
-start() { jq -cn --arg c "$PROJ" --arg s "${1:-clear}" '{hook_event_name:"SessionStart", source:$s, cwd:$c}' | python3 -S "$HOOK"; }
+start() { jq -cn --arg c "$PROJ" --arg s "${1:-clear}" --arg i "${2:-s1}" '{hook_event_name:"SessionStart", source:$s, session_id:$i, cwd:$c}' | python3 -S "$HOOK"; }
 
 @test "pending relay: injected, pointer consumed" {
   echo "## Objectif" > "$RELAY_ROOT/monprojet/2026-10-27-1600-x.md"
-  echo "2026-10-27-1600-x.md" > "$RELAY_ROOT/monprojet/.pending"
+  echo "2026-10-27-1600-x.md" > "$RELAY_ROOT/monprojet/.pending-s1"
   run start
   [ "$status" -eq 0 ]; [[ "$output" == *'## Objectif'* ]]
   [[ "$output" == *'.consumed/2026-10-27-1600-x.md'* ]]
-  [ ! -e "$RELAY_ROOT/monprojet/.pending" ]
+  [ ! -e "$RELAY_ROOT/monprojet/.pending-s1" ]
   [ ! -e "$RELAY_ROOT/monprojet/2026-10-27-1600-x.md" ]
   [ -e "$RELAY_ROOT/monprojet/.consumed/2026-10-27-1600-x.md" ]
 }
@@ -25,7 +25,7 @@ start() { jq -cn --arg c "$PROJ" --arg s "${1:-clear}" '{hook_event_name:"Sessio
 @test "archived relay: dated at archiving, so the purge delay runs from the resume" {
   echo "## Objectif" > "$RELAY_ROOT/monprojet/a.md"
   touch -t 202001010000 "$RELAY_ROOT/monprojet/a.md"
-  echo "a.md" > "$RELAY_ROOT/monprojet/.pending"
+  echo "a.md" > "$RELAY_ROOT/monprojet/.pending-s1"
   start >/dev/null
   [ -n "$(find "$RELAY_ROOT/monprojet/.consumed/a.md" -mmin -5)" ]
 }
@@ -47,7 +47,7 @@ start() { jq -cn --arg c "$PROJ" --arg s "${1:-clear}" '{hook_event_name:"Sessio
 @test "purge: an old file named by .pending is kept, then injected" {
   echo "## Objectif" > "$RELAY_ROOT/monprojet/a.md"
   touch -t 202001010000 "$RELAY_ROOT/monprojet/a.md"
-  echo "a.md" > "$RELAY_ROOT/monprojet/.pending"
+  echo "a.md" > "$RELAY_ROOT/monprojet/.pending-s1"
   run start
   [[ "$output" == *'## Objectif'* ]]; [ -e "$RELAY_ROOT/monprojet/.consumed/a.md" ]
 }
@@ -68,14 +68,14 @@ start() { jq -cn --arg c "$PROJ" --arg s "${1:-clear}" '{hook_event_name:"Sessio
 @test "purge: an emptied project folder is removed, one holding a .pending is kept" {
   mkdir -p "$RELAY_ROOT/vide/.consumed" "$RELAY_ROOT/garde"
   echo x > "$RELAY_ROOT/vide/.consumed/v.md"; touch -t 202001010000 "$RELAY_ROOT/vide/.consumed/v.md"
-  echo "absent.md" > "$RELAY_ROOT/garde/.pending"
+  echo "absent.md" > "$RELAY_ROOT/garde/.pending-s1"
   run start
-  [ ! -e "$RELAY_ROOT/vide" ]; [ -e "$RELAY_ROOT/garde/.pending" ]
+  [ ! -e "$RELAY_ROOT/vide" ]; [ -e "$RELAY_ROOT/garde/.pending-s1" ]
 }
 
 @test "second /clear: nothing injected" {
   echo "## Objectif" > "$RELAY_ROOT/monprojet/a.md"
-  echo "a.md" > "$RELAY_ROOT/monprojet/.pending"
+  echo "a.md" > "$RELAY_ROOT/monprojet/.pending-s1"
   start
   run start
   [ "$status" -eq 0 ]; [ -z "$output" ]
@@ -87,31 +87,67 @@ start() { jq -cn --arg c "$PROJ" --arg s "${1:-clear}" '{hook_event_name:"Sessio
 }
 
 @test "pointer to missing file: silent, pointer removed" {
-  echo "absent.md" > "$RELAY_ROOT/monprojet/.pending"
+  echo "absent.md" > "$RELAY_ROOT/monprojet/.pending-s1"
   run start
-  [ "$status" -eq 0 ]; [ -z "$output" ]; [ ! -e "$RELAY_ROOT/monprojet/.pending" ]
+  [ "$status" -eq 0 ]; [ -z "$output" ]; [ ! -e "$RELAY_ROOT/monprojet/.pending-s1" ]
 }
 
 @test "startup opened by hand: a pending relay is left alone" {
   echo "## Objectif" > "$RELAY_ROOT/monprojet/a.md"
-  echo "a.md" > "$RELAY_ROOT/monprojet/.pending"
+  echo "a.md" > "$RELAY_ROOT/monprojet/.pending-s1"
   run start startup
-  [ "$status" -eq 0 ]; [ -z "$output" ]; [ -e "$RELAY_ROOT/monprojet/.pending" ]
+  [ "$status" -eq 0 ]; [ -z "$output" ]; [ -e "$RELAY_ROOT/monprojet/.pending-s1" ]
 }
 
-@test "startup relaunched by claude_relay (RELAY_RESUME=1): relay injected" {
+@test "startup relaunched by claude_relay: the pointer named by .resume-<wrapper pid> is injected" {
   echo "## Objectif" > "$RELAY_ROOT/monprojet/a.md"
-  echo "a.md" > "$RELAY_ROOT/monprojet/.pending"
-  RELAY_RESUME=1 run start startup
-  [ "$status" -eq 0 ]; [[ "$output" == *'## Objectif'* ]]; [ ! -e "$RELAY_ROOT/monprojet/.pending" ]
+  echo "a.md" > "$RELAY_ROOT/monprojet/.pending-s1"
+  echo "b.md" > "$RELAY_ROOT/monprojet/.pending-s9"
+  echo "$RELAY_ROOT/monprojet/.pending-s1" > "$RELAY_ROOT/.resume-777"
+  RELAY_RESUME=1 RELAY_WRAPPER_PID=777 run start startup s2
+  [ "$status" -eq 0 ]; [[ "$output" == *'## Objectif'* ]]
+  [ ! -e "$RELAY_ROOT/monprojet/.pending-s1" ]; [ ! -e "$RELAY_ROOT/.resume-777" ]
+  [ -e "$RELAY_ROOT/monprojet/.pending-s9" ]
+}
+
+@test "startup relaunched without .resume for its wrapper: nothing injected" {
+  echo "a.md" > "$RELAY_ROOT/monprojet/.pending-s1"
+  echo "$RELAY_ROOT/monprojet/.pending-s1" > "$RELAY_ROOT/.resume-888"
+  RELAY_RESUME=1 RELAY_WRAPPER_PID=777 run start startup s2
+  [ "$status" -eq 0 ]; [ -z "$output" ]; [ -e "$RELAY_ROOT/monprojet/.pending-s1" ]
+}
+
+@test "/clear: the new session id still finds the pointer of the session it replaces" {
+  echo "## Objectif" > "$RELAY_ROOT/monprojet/a.md"
+  echo "a.md" > "$RELAY_ROOT/monprojet/.pending-s1"
+  start startup s1
+  run start clear s2
+  [ "$status" -eq 0 ]; [[ "$output" == *'## Objectif'* ]]; [ ! -e "$RELAY_ROOT/monprojet/.pending-s1" ]
+}
+
+@test "/clear: the pointer of another session of the same project is left alone" {
+  echo "## Objectif" > "$RELAY_ROOT/monprojet/a.md"
+  echo "a.md" > "$RELAY_ROOT/monprojet/.pending-s9"
+  start startup s1
+  run start clear s2
+  [ "$status" -eq 0 ]; [ -z "$output" ]; [ -e "$RELAY_ROOT/monprojet/.pending-s9" ]
+}
+
+@test "purge: pointers and .resume older than 7 days go, .sid of a dead pid goes" {
+  echo "absent.md" > "$RELAY_ROOT/monprojet/.pending-vieux"
+  echo x > "$RELAY_ROOT/.resume-1"; echo s > "$RELAY_ROOT/.sid-999999"
+  touch -t 202001010000 "$RELAY_ROOT/monprojet/.pending-vieux" "$RELAY_ROOT/.resume-1"
+  run start startup
+  [ ! -e "$RELAY_ROOT/monprojet/.pending-vieux" ]; [ ! -e "$RELAY_ROOT/.resume-1" ]
+  [ ! -e "$RELAY_ROOT/.sid-999999" ]
 }
 
 @test "cwd moved into a sub-repo: the pointer of the launch folder is still found" {
   export CLAUDE_PROJECT_DIR="$PROJ"
   git init -q "$PROJ/sous-depot"
   echo "## Objectif" > "$RELAY_ROOT/monprojet/a.md"
-  echo "a.md" > "$RELAY_ROOT/monprojet/.pending"
-  run bash -c "jq -cn --arg c '$PROJ/sous-depot' '{hook_event_name:\"SessionStart\", source:\"clear\", cwd:\$c}' | python3 -S '$HOOK'"
+  echo "a.md" > "$RELAY_ROOT/monprojet/.pending-s1"
+  run bash -c "jq -cn --arg c '$PROJ/sous-depot' '{hook_event_name:\"SessionStart\", source:\"clear\", session_id:\"s1\", cwd:\$c}' | python3 -S '$HOOK'"
   [ "$status" -eq 0 ]; [[ "$output" == *'## Objectif'* ]]
 }
 
@@ -120,7 +156,7 @@ start() { jq -cn --arg c "$PROJ" --arg s "${1:-clear}" '{hook_event_name:"Sessio
   git init -q "$BATS_TEST_TMPDIR/arbre"
   mkdir -p "$RELAY_ROOT/arbre"
   echo "## Objectif" > "$RELAY_ROOT/arbre/a.md"
-  echo "a.md" > "$RELAY_ROOT/arbre/.pending"
-  run bash -c "jq -cn --arg c '$BATS_TEST_TMPDIR/arbre' '{hook_event_name:\"SessionStart\", source:\"clear\", cwd:\$c}' | python3 -S '$HOOK'"
-  [ "$status" -eq 0 ]; [[ "$output" == *'## Objectif'* ]]; [ ! -e "$RELAY_ROOT/arbre/.pending" ]
+  echo "a.md" > "$RELAY_ROOT/arbre/.pending-s1"
+  run bash -c "jq -cn --arg c '$BATS_TEST_TMPDIR/arbre' '{hook_event_name:\"SessionStart\", source:\"clear\", session_id:\"s1\", cwd:\$c}' | python3 -S '$HOOK'"
+  [ "$status" -eq 0 ]; [[ "$output" == *'## Objectif'* ]]; [ ! -e "$RELAY_ROOT/arbre/.pending-s1" ]
 }
