@@ -16,7 +16,7 @@ usage() { echo "{\"type\":\"assistant\",\"message\":{\"stop_reason\":\"${2:-end_
 event() { jq -cn --arg e "$1" --arg c "$PROJ" --arg t "$T" '{hook_event_name:$e, session_id:"s1", cwd:$c, transcript_path:$t}'; }
 stop() { event Stop | python3 -S "$HOOK"; }
 post() { event PostToolUse | python3 -S "$HOOK"; }
-post_with() { event PostToolUse | jq -c "$1" | python3 -S "$HOOK"; }
+post_with() { event PostToolUse | jq -c "$@" | python3 -S "$HOOK"; }
 pre() { event PreToolUse | jq -c --arg n "$1" --argjson i "$2" '. + {tool_name:$n, tool_input:$i}' | python3 -S "$HOOK"; }
 typed() { for _ in $(seq 50); do [ "$(wc -l < "$RELAY_AUTO_DRYRUN" 2>/dev/null || echo 0)" -ge "$1" ] && break; sleep 0.1; done; }
 
@@ -83,6 +83,35 @@ typed() { for _ in $(seq 50); do [ "$(wc -l < "$RELAY_AUTO_DRYRUN" 2>/dev/null |
   typed 2
   [ "$(sed -n 1p "$RELAY_AUTO_DRYRUN")" = "%7 /clear" ]
   [ "$(sed -n 2p "$RELAY_AUTO_DRYRUN")" = "%7 Reprends depuis le relay." ]
+}
+
+@test "under tmux: the input line is cleared before each typed line (user typing)" {
+  export TMUX_PANE=%7 LOG="$BATS_TEST_TMPDIR/keys"; unset RELAY_AUTO_DRYRUN
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '#!/bin/sh\necho "$*" >> "$LOG"\n' > "$BATS_TEST_TMPDIR/bin/tmux"; chmod +x "$BATS_TEST_TMPDIR/bin/tmux"
+  export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+  usage 2000
+  stop
+  echo "x.md" > "$RELAY_ROOT/monprojet/.pending"
+  stop
+  for _ in $(seq 50); do [ "$(wc -l < "$LOG" 2>/dev/null || echo 0)" -ge 6 ] && break; sleep 0.1; done
+  [ "$(sed -n 1p "$LOG")" = "send-keys -t %7 C-u" ]
+  [ "$(sed -n 2p "$LOG")" = "send-keys -t %7 -l /clear" ]
+  [ "$(sed -n 4p "$LOG")" = "send-keys -t %7 C-u" ]
+  [ "$(sed -n 5p "$LOG")" = "send-keys -t %7 -l Reprends depuis le relay." ]
+}
+
+@test "under iTerm: the input line is cleared (ctrl-U) before the typed text" {
+  export LOG="$BATS_TEST_TMPDIR/script"; unset RELAY_AUTO_DRYRUN
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '#!/bin/sh\ncat >> "$LOG"\n' > "$BATS_TEST_TMPDIR/bin/osascript"; chmod +x "$BATS_TEST_TMPDIR/bin/osascript"
+  export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+  usage 2000
+  stop
+  echo "x.md" > "$RELAY_ROOT/monprojet/.pending"
+  stop
+  for _ in $(seq 50); do [ -s "$LOG" ] && break; sleep 0.1; done
+  grep -q 'write text (character id 21) without newline' "$LOG"
 }
 
 # --- PostToolUse: relay asked in the middle of a turn ------------------------------------------
@@ -183,6 +212,19 @@ typed() { for _ in $(seq 50); do [ "$(wc -l < "$RELAY_AUTO_DRYRUN" 2>/dev/null |
   usage 1100 tool_use
   run post_with '. + {tool_name:"Skill", tool_input:{skill:"handoff"}}'
   [[ "$output" != *'"decision"'* ]]
+}
+
+@test "post-tool, hard threshold crossed by the Bash write of .pending: no block" {
+  usage 1100 tool_use
+  P="$RELAY_ROOT/monprojet/.pending"
+  run post_with --arg c "printf '%s\\n' x.md > $P && cat $P" '. + {tool_name:"Bash", tool_input:{command:$c}}'
+  [[ "$output" != *'"decision"'* ]]
+}
+
+@test "post-tool, Bash writing outside the relay folder is not a handoff call" {
+  usage 1100 tool_use
+  run post_with --arg c "printf '%s\\n' x > /tmp/elsewhere" '. + {tool_name:"Bash", tool_input:{command:$c}}'
+  [[ "$output" == *'"decision"'* ]]
 }
 
 @test "under tmux, a claude nested in the session (its Bash tool) types nothing" {

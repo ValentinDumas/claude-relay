@@ -50,12 +50,17 @@ GATE_MSG = ("[relay auto] Contexte à ~{k}k : seuls les appels de la skill hando
             "handoff, relay et `.pending` dans {d} ; l'étape interrompue va en tête de Reste.")
 # `git -C <dir> rev-parse` is the form skills/handoff/SKILL.md prescribes for <projet>.
 SAFE_BASH = re.compile(r"""(git( -C ("[^"]*"|'[^']*'|\S+))? rev-parse|date|pwd)(\s|$)""")
+# The skill arming `.pending` through Bash: `printf '%s\n' <file> > <path>`, then maybe `&& cat <path>`.
+PENDING_BASH = re.compile(r"""(?:printf|echo) [^;&|`$<>\n]*> *(\S+)(?: *&& *cat +(\S+))?""")
 TYPE_SCRIPT = """on run argv
   tell application "iTerm2"
     repeat with w in windows
       repeat with t in tabs of w
         repeat with s in sessions of t
-          if unique id of s is item 1 of argv then tell s to write text (item 2 of argv)
+          if unique id of s is item 1 of argv then
+            tell s to write text (character id 21) without newline
+            tell s to write text (item 2 of argv)
+          end if
         end repeat
       end repeat
     end repeat
@@ -164,11 +169,14 @@ def wrapper_target(wrapper):
 
 
 def type_line(kind, session, text):
+    """Types `text` then Enter, after a ctrl-U that empties the input line: a prompt the user is
+    typing would otherwise swallow `/clear` and be sent with it."""
     if DRYRUN:
         with open(DRYRUN, "a") as f:
             f.write(f"{session} {text}\n")
         return
     if kind == "tmux":
+        subprocess.run(["tmux", "send-keys", "-t", session, "C-u"], timeout=30)
         subprocess.run(["tmux", "send-keys", "-t", session, "-l", text], timeout=30)
         subprocess.run(["tmux", "send-keys", "-t", session, "Enter"], timeout=30)
         return
@@ -236,17 +244,24 @@ def mark(marker, level, since):
         f.write(f"{level} {since}")
 
 
+def in_relay(path):
+    path = os.path.realpath(os.path.expanduser(path.strip("'\"")))
+    return path.startswith(os.path.realpath(RELAY_ROOT) + os.sep)
+
+
 def handoff_call(tool, data):
     if tool == "Skill":
         return (data.get("skill") or "").rpartition(":")[2] == "handoff"
-    path = os.path.realpath(os.path.expanduser(data.get("file_path") or "/"))
-    in_relay = path.startswith(os.path.realpath(RELAY_ROOT) + os.sep)
+    path = data.get("file_path") or "/"
     if tool in ("Write", "Edit"):
-        return in_relay
+        return in_relay(path)
     if tool == "Read":
-        return in_relay or f"{os.sep}handoff{os.sep}" in path
+        return in_relay(path) or f"{os.sep}handoff{os.sep}" in os.path.realpath(os.path.expanduser(path))
     if tool == "Bash":
         cmd = (data.get("command") or "").strip()
+        pending = PENDING_BASH.fullmatch(cmd)
+        if pending:
+            return all(in_relay(p) for p in pending.groups() if p)
         return bool(SAFE_BASH.match(cmd)) and not any(c in cmd for c in ";&|`$<>\n")
     return False
 

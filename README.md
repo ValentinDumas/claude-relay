@@ -46,7 +46,8 @@ Une fois la handoff écrite (`~/.claude/relay/<projet>/<date>-<slug>.md` et son 
 2. **sous `claude_relay`** (cas normal, tout terminal) : il arrête Claude, la fonction shell le
    relance avec « Reprends depuis le relay. » dans le même dossier, et le hook `relay-resume.py`
    injecte le fichier de relais au démarrage ;
-3. **sinon sous tmux** : il tape `/clear` puis la reprise dans le pane ;
+3. **sinon sous tmux** : il vide la ligne de saisie (ctrl-U), puis tape `/clear` et la reprise
+   dans le pane ;
    **sinon sous iTerm** (macOS) : la même chose par AppleScript ;
 4. sinon : rien ; la compaction a lieu, et `relay-on-compact.py` garde son résumé dans
    `~/.claude/relay/<projet>/<date>-compaction.md`.
@@ -133,7 +134,9 @@ PNG), d'où 140k + 25k = 165k, sous les 167k de l'auto-compaction. Sur une autre
 `RELAY_GATE_TOKENS` + 25k sous le seuil de compaction.
 
 Après le verrou passent : la skill `handoff`, ses `Read`, les `Write` et `Edit` sous le dossier
-de relais, et les Bash `git rev-parse` (aussi `git -C <dossier> rev-parse`), `date`, `pwd`, sans chaînage.
+de relais, les Bash `git rev-parse` (aussi `git -C <dossier> rev-parse`), `date`, `pwd`, sans
+chaînage, et l'écriture du pointeur `printf … > <relais>/…/.pending` (suivie au besoin de
+`&& cat` du même fichier).
 
 ## Pannes connues
 
@@ -142,6 +145,10 @@ de relais, et les Bash `git rev-parse` (aussi `git -C <dossier> rev-parse`), `da
   Relais à la main : `/relay:handoff`, puis `/clear`.
 - **`/clear` tapé dans la session au lieu d'une relance** : Claude lancé par `command claude`
   sous tmux ou iTerm. Le repli par frappe reprend le relais, sans recharger réglages ni hooks.
+- **Texte en cours de frappe effacé** (repli tmux ou iTerm) : chaque ligne tapée est précédée
+  d'un ctrl-U, sinon `/clear` se collait au prompt que l'user écrivait et partait avec lui
+  (session du 2026-12-15). Ce qui était en cours de frappe est perdu ; vérifié sur une saisie
+  d'une ligne, pas sur une saisie multiligne. `claude_relay` n'a pas ce risque, il ne tape rien.
 - **Le tour reprend après la fin** (un autre hook Stop qui bloque, par exemple) : la sortie
   attend la fin réelle du tour ; au-delà de 120 s elle abandonne et réessaie au Stop suivant.
 - **Session lancée depuis un dossier parent, puis `cd` dans un sous-dépôt** : sans effet, tout
