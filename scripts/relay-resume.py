@@ -5,7 +5,8 @@ injects the pending relay file. A startup opened by hand leaves the pointer alon
 `/handoff` writes `~/.claude/relay/<projet>/.pending` holding the relay file name; this hook
 consumes it once, so a later `/clear` starts empty. `<projet>` = basename of the git toplevel of
 the launch folder (CLAUDE_PROJECT_DIR, which a `cd` in the Bash tool does not move), else of the
-folder itself, as in the handoff skill.
+folder itself, as in the handoff skill. Without a pointer there, the one of the event's cwd
+(a worktree session, whose manual handoff keys on the worktree) is used.
 Contract: tests/test-relay-resume.bats.
 """
 import json
@@ -28,6 +29,9 @@ def main():
         return
     cwd = os.environ.get("CLAUDE_PROJECT_DIR") or event.get("cwd") or os.getcwd()
     pending = os.path.join(RELAY_ROOT, project(cwd), ".pending")
+    if not os.path.isfile(pending) and event.get("cwd"):
+        # Session in a worktree: a manual /handoff keys on the worktree, not CLAUDE_PROJECT_DIR.
+        pending = os.path.join(RELAY_ROOT, project(event["cwd"]), ".pending")
     if not os.path.isfile(pending):
         return
     with open(pending) as f:

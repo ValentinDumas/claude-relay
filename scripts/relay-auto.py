@@ -38,13 +38,16 @@ QUIET_LIMIT_S = float(os.environ.get("RELAY_AUTO_QUIET_LIMIT", "120"))
 DRYRUN = os.environ.get("RELAY_AUTO_DRYRUN")  # tests: append typed lines / kills to this file
 TAIL_BYTES = 512 * 1024
 RESUME = "Reprends depuis le relay."
+# Each notice names the relay folder: in a worktree the model's « Primary working directory »
+# differs from CLAUDE_PROJECT_DIR, and a `.pending` written elsewhere is never seen by the Stop.
 SOFT_MSG = ("[relay auto] Contexte à ~{k}k : termine l'étape en cours sans en ouvrir une autre, "
-            "puis lance la skill handoff, sans question. La sortie et la reprise suivent seules.")
+            "puis lance la skill handoff, sans question, relay et `.pending` dans {d}. La sortie "
+            "et la reprise suivent seules.")
 HARD_MSG = ("[relay auto] Contexte à ~{k}k, avant l'auto-compaction : lance maintenant la skill "
-            "handoff, sans question ni autre travail, puis termine le tour. La sortie et la "
-            "reprise suivent seules.")
+            "handoff, sans question ni autre travail, relay et `.pending` dans {d}, puis termine "
+            "le tour. La sortie et la reprise suivent seules.")
 GATE_MSG = ("[relay auto] Contexte à ~{k}k : seuls les appels de la skill handoff passent. Lance "
-            "handoff ; l'étape interrompue va en tête de Reste.")
+            "handoff, relay et `.pending` dans {d} ; l'étape interrompue va en tête de Reste.")
 # `git -C <dir> rev-parse` is the form skills/handoff/SKILL.md prescribes for <projet>.
 SAFE_BASH = re.compile(r"""(git( -C ("[^"]*"|'[^']*'|\S+))? rev-parse|date|pwd)(\s|$)""")
 TYPE_SCRIPT = """on run argv
@@ -70,6 +73,10 @@ def launch_dir(event):
     """Folder the session was launched in. The event's cwd follows the Bash tool's `cd`: keyed on
     it, a session moving between repos would scatter its marker and miss its `.pending`."""
     return os.environ.get("CLAUDE_PROJECT_DIR") or event.get("cwd") or os.getcwd()
+
+
+def relay_folder(event):
+    return os.path.join(RELAY_ROOT, project(launch_dir(event)))
 
 
 def tail(path):
@@ -256,12 +263,13 @@ def main():
                 and not nested()):
             print(json.dumps({"hookSpecificOutput": {
                 "hookEventName": "PreToolUse", "permissionDecision": "deny",
-                "permissionDecisionReason": GATE_MSG.format(k=tokens // 1000)}}, ensure_ascii=False))
+                "permissionDecisionReason": GATE_MSG.format(
+                    k=tokens // 1000, d=relay_folder(event))}}, ensure_ascii=False))
         return
     if name == "PostToolUse" and (tokens < SOFT or handoff_call(event.get("tool_name"),
                                                                  event.get("tool_input") or {})):
         return
-    folder = os.path.join(RELAY_ROOT, project(launch_dir(event)))
+    folder = relay_folder(event)
     marker = os.path.join(folder, f".auto-{event.get('session_id', 'x')}")
     level, since = read_level(marker)
     if (level is None and tokens < HARD) and name == "Stop":
@@ -271,13 +279,14 @@ def main():
     if name == "PostToolUse":
         if tokens >= HARD and level != "hard":
             mark(marker, "hard", since)
-            print(json.dumps({"decision": "block", "reason": HARD_MSG.format(k=tokens // 1000)},
-                             ensure_ascii=False))
+            print(json.dumps({"decision": "block", "reason": HARD_MSG.format(
+                k=tokens // 1000, d=folder)}, ensure_ascii=False))
         elif level is None:
             mark(marker, "soft", since)
             print(json.dumps({"hookSpecificOutput": {
                 "hookEventName": "PostToolUse",
-                "additionalContext": SOFT_MSG.format(k=tokens // 1000)}}, ensure_ascii=False))
+                "additionalContext": SOFT_MSG.format(k=tokens // 1000, d=folder)}},
+                ensure_ascii=False))
         return
     # Stop
     pending = os.path.join(folder, ".pending")
@@ -288,7 +297,7 @@ def main():
     if level == "hard" or tokens < HARD:
         return
     mark(marker, "hard", since)
-    print(json.dumps({"decision": "block", "reason": HARD_MSG.format(k=tokens // 1000)},
+    print(json.dumps({"decision": "block", "reason": HARD_MSG.format(k=tokens // 1000, d=folder)},
                      ensure_ascii=False))
 
 

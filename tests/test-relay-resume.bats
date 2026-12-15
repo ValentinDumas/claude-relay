@@ -61,3 +61,13 @@ start() { jq -cn --arg c "$PROJ" --arg s "${1:-clear}" '{hook_event_name:"Sessio
   run bash -c "jq -cn --arg c '$PROJ/sous-depot' '{hook_event_name:\"SessionStart\", source:\"clear\", cwd:\$c}' | python3 -S '$HOOK'"
   [ "$status" -eq 0 ]; [[ "$output" == *'## Objectif'* ]]
 }
+
+@test "worktree session, manual handoff: the pointer under the cwd's repo is found" {
+  export CLAUDE_PROJECT_DIR="$PROJ"
+  git init -q "$BATS_TEST_TMPDIR/arbre"
+  mkdir -p "$RELAY_ROOT/arbre"
+  echo "## Objectif" > "$RELAY_ROOT/arbre/a.md"
+  echo "a.md" > "$RELAY_ROOT/arbre/.pending"
+  run bash -c "jq -cn --arg c '$BATS_TEST_TMPDIR/arbre' '{hook_event_name:\"SessionStart\", source:\"clear\", cwd:\$c}' | python3 -S '$HOOK'"
+  [ "$status" -eq 0 ]; [[ "$output" == *'## Objectif'* ]]; [ ! -e "$RELAY_ROOT/arbre/.pending" ]
+}

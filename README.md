@@ -138,6 +138,12 @@ de relais, et les Bash `git rev-parse` (aussi `git -C <dossier> rev-parse`), `da
   attend la fin réelle du tour ; au-delà de 120 s elle abandonne et réessaie au Stop suivant.
 - **Session lancée depuis un dossier parent, puis `cd` dans un sous-dépôt** : sans effet, tout
   est rangé sous le dossier de lancement (`CLAUDE_PROJECT_DIR`).
+- **Session passée en worktree** (`EnterWorktree`) : `CLAUDE_PROJECT_DIR` reste le dépôt
+  d'origine, le « Primary working directory » du modèle devient le worktree. Chaque avis
+  `[relay auto]` nomme donc le dossier où écrire relay et `.pending`. Après un `/handoff` manuel,
+  la reprise cherche le pointeur du dépôt d'origine, puis celui du worktree.
+- **Fichier `-compaction.md` alors que la session n'a pas compacté** : la compaction d'un
+  sous-agent ne l'écrit plus (depuis la 1.0.2).
 - **`claude` lancé depuis l'outil Bash d'une session** (`claude -p`, evals) : la session
   imbriquée ne relaie jamais et n'arrête pas la session hôte.
 - **Relance sans les options d'origine** : la relance est `claude "Reprends depuis le relay."`,

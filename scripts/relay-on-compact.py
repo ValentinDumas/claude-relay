@@ -51,6 +51,8 @@ def summary_from_transcript(path):
 
 def main():
     event = json.load(sys.stdin)
+    if event.get("agent_id") or "/subagents/" in (event.get("transcript_path") or ""):
+        return  # a subagent's compaction is not the session's state
     summary = (event.get("compact_summary") or event.get("summary")
                or summary_from_transcript(event.get("transcript_path"))).strip()
     if not summary:

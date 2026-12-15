@@ -96,6 +96,18 @@ typed() { for _ in $(seq 50); do [ "$(wc -l < "$RELAY_AUTO_DRYRUN" 2>/dev/null |
   [ -z "$output" ]
 }
 
+@test "every notice names the relay folder: the skill writes where the Stop looks" {
+  usage 900 tool_use
+  run post
+  [[ "$output" == *"$RELAY_ROOT/monprojet"* ]]
+  usage 1100 tool_use
+  run post
+  [[ "$output" == *"$RELAY_ROOT/monprojet"* ]]
+  usage 1600 tool_use
+  run pre Bash '{"command":"mvn verify"}'
+  [[ "$output" == *"$RELAY_ROOT/monprojet"* ]]
+}
+
 @test "post-tool, hard threshold: handoff now, once, even after the soft notice" {
   usage 900 tool_use
   post

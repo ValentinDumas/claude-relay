@@ -1,8 +1,10 @@
 # handoff under Claude
 
 - `<relais>` = `~/.claude/relay`.
-- Launch folder = the « Primary working directory » of the session's environment. The hooks key
-  on the same folder (`CLAUDE_PROJECT_DIR`).
+- Asked by a `[relay auto]` notice: write the relay file and `.pending` in the folder the notice
+  names, whatever the cwd. The hooks look only there (`CLAUDE_PROJECT_DIR`, which stays the
+  original repo in a worktree session).
+- Otherwise, launch folder = the « Primary working directory » of the session's environment.
 - Fallback command of **Reprise**:
   `cd <racine absolue> && claude "Reprends depuis ~/.claude/relay/<projet>/<fichier>.md"`
 - Resume pointer: write the file name alone into `~/.claude/relay/<projet>/.pending`. On the next

@@ -31,3 +31,10 @@ relays() { ls "$RELAY_ROOT/monprojet"/*-compaction.md 2>/dev/null; }
   run bash -c "jq -cn --arg c '$PROJ' '{hook_event_name:\"PostCompact\", trigger:\"auto\", cwd:\$c}' | python3 -S '$HOOK'"
   [ "$status" -eq 0 ]; [ -z "$(relays)" ]
 }
+
+@test "subagent compaction: nothing written, by agent_id or by transcript path" {
+  run bash -c "jq -cn --arg c '$PROJ' '{hook_event_name:\"PostCompact\", trigger:\"auto\", cwd:\$c, agent_id:\"a1\", compact_summary:\"## Objectif\"}' | python3 -S '$HOOK'"
+  [ "$status" -eq 0 ]; [ -z "$(relays)" ]
+  run bash -c "jq -cn --arg c '$PROJ' '{hook_event_name:\"PostCompact\", trigger:\"auto\", cwd:\$c, transcript_path:\"/x/s1/subagents/agent-a1.jsonl\", compact_summary:\"## Objectif\"}' | python3 -S '$HOOK'"
+  [ "$status" -eq 0 ]; [ -z "$(relays)" ]
+}
