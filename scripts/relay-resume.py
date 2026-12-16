@@ -19,6 +19,9 @@ The injected relay moves to `<projet>/.consumed/`, dated at that moment: a backu
 session dies before its own handoff. On every SessionStart, before anything else, relay files
 (`.consumed/` included, compaction summaries too) older than RELAY_TTL_DAYS (default 7, 0 = never)
 are deleted, except the one a `.pending` names; project folders left empty are removed.
+A hook from an older copy of the plugin than the installed one does nothing; when the plugin was
+updated after this claude process started, the current one tells the user to relaunch the
+session (relay_version.py).
 Contract: tests/test-relay-resume.bats.
 """
 import json
@@ -26,6 +29,8 @@ import os
 import subprocess
 import sys
 import time
+
+from relay_version import stale, updated_since_launch
 
 RELAY_ROOT = os.environ.get("RELAY_ROOT", os.path.expanduser("~/.claude/relay"))
 TTL_DAYS = float(os.environ.get("RELAY_TTL_DAYS", "7"))
@@ -128,17 +133,21 @@ def replaced_pointer(event):
     return None
 
 
-def main():
-    purge()
+UPDATED_MSG = ("[relay] plugin mis à jour depuis le lancement de Claude : relance la session pour que "
+               "le relais automatique marche")
+
+
+def resume_context():
+    """The relay of the replaced session, archived; None if there is none."""
     event = json.load(sys.stdin)
     pending = replaced_pointer(event)
     if not pending or not os.path.isfile(pending):
-        return
+        return None
     with open(pending) as f:
         relay = os.path.join(os.path.dirname(pending), f.read().strip())
     os.remove(pending)
     if not os.path.isfile(relay):
-        return
+        return None
     with open(relay) as f:
         body = f.read()
     archive = os.path.join(os.path.dirname(relay), ".consumed", os.path.basename(relay))
@@ -146,13 +155,22 @@ def main():
     os.replace(relay, archive)
     os.utime(archive)
     purge_note = f"purgé après {TTL_DAYS:g} jours" if TTL_DAYS > 0 else "jamais purgé"
-    print(json.dumps({
-        "hookSpecificOutput": {
-            "hookEventName": "SessionStart",
-            "additionalContext": f"[relay] Reprendre depuis {archive} (archivé par le hook, "
-                                 f"{purge_note}) :\n\n{body}",
-        }
-    }, ensure_ascii=False))
+    return f"[relay] Reprendre depuis {archive} (archivé par le hook, {purge_note}) :\n\n{body}"
+
+
+def main():
+    if stale():
+        return
+    purge()
+    context = resume_context()
+    notice = UPDATED_MSG if updated_since_launch(claude_pid() or os.getppid()) else None
+    if not (context or notice):
+        return
+    out = {"hookSpecificOutput": {"hookEventName": "SessionStart",
+                                  "additionalContext": "\n\n".join(filter(None, (notice, context)))}}
+    if notice:
+        out["systemMessage"] = notice
+    print(json.dumps(out, ensure_ascii=False))
 
 
 main()

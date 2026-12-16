@@ -19,7 +19,8 @@ quiet), else gives up and keeps the marker for the next Stop:
 - else under iTerm: the same into this iTerm session (AppleScript);
 - else: nothing; compaction and relay-on-compact.py remain.
 Marker and pointer live under the project of the launch folder (CLAUDE_PROJECT_DIR), never of
-the current cwd. Subagent tool calls are ignored. Contract: tests/test-relay-auto.bats.
+the current cwd. Subagent tool calls are ignored. A hook from an older copy of the plugin than the
+installed one does nothing (relay_version.py). Contract: tests/test-relay-auto.bats.
 How-to: README.md.
 """
 import json
@@ -29,6 +30,8 @@ import signal
 import subprocess
 import sys
 import time
+
+from relay_version import stale
 
 RELAY_ROOT = os.environ.get("RELAY_ROOT", os.path.expanduser("~/.claude/relay"))
 SOFT = int(os.environ.get("RELAY_SOFT_TOKENS", "115000"))
@@ -276,6 +279,8 @@ def handoff_call(tool, data):
 
 
 def main():
+    if stale():
+        return
     event = json.load(sys.stdin)
     if event.get("agent_id") or not (os.environ.get("RELAY_WRAPPER_PID")
                                      or os.environ.get("TMUX_PANE") or iterm_session()):

@@ -6,7 +6,8 @@ setup() {
   export RELAY_ROOT="$BATS_TEST_TMPDIR/relay" RELAY_SOFT_TOKENS=800 RELAY_AUTO_TOKENS=1000
   export RELAY_GATE_TOKENS=1500 RELAY_AUTO_IDLE=0.2 RELAY_AUTO_QUIET_LIMIT=3
   export RELAY_AUTO_DRYRUN="$BATS_TEST_TMPDIR/typed" ITERM_SESSION_ID="w0t0p0:SESS-1"
-  unset RELAY_WRAPPER_PID TMUX_PANE CLAUDE_PROJECT_DIR
+  unset RELAY_WRAPPER_PID TMUX_PANE CLAUDE_PROJECT_DIR CLAUDE_PLUGIN_ROOT
+  export RELAY_INSTALLED_PLUGINS="$BATS_TEST_TMPDIR/installed_plugins.json"
   PROJ="$BATS_TEST_TMPDIR/monprojet"; T="$BATS_TEST_TMPDIR/t.jsonl"
   mkdir -p "$PROJ" "$RELAY_ROOT/monprojet"
 }
@@ -332,4 +333,24 @@ wrapper_script() {
   sleep 1
   [ ! -e "$RELAY_AUTO_DRYRUN" ]
   ! ls "$RELAY_ROOT"/.relaunch-* 2>/dev/null
+}
+
+# --- Plugin updated during the session ----------------------------------------------------------
+
+@test "hook from an older cached copy than the installed one: silent, no marker" {
+  CACHE="$BATS_TEST_TMPDIR/cache/claude-relay/relay"; mkdir -p "$CACHE/1.1.2" "$CACHE/1.1.3"
+  jq -n --arg p "$CACHE/1.1.3" '{plugins:{"relay@claude-relay":[{installPath:$p}]}}' > "$RELAY_INSTALLED_PLUGINS"
+  usage 1200
+  CLAUDE_PLUGIN_ROOT="$CACHE/1.1.2" run stop
+  [ "$status" -eq 0 ]; [ -z "$output" ]
+  [ -z "$(ls -A "$RELAY_ROOT/monprojet")" ]
+  CLAUDE_PLUGIN_ROOT="$CACHE/1.1.3" run stop
+  [[ "$output" == *'"decision": "block"'* ]]
+}
+
+@test "hook from a copy outside the plugin cache (--plugin-dir): not stale" {
+  jq -n --arg p "$BATS_TEST_TMPDIR/cache/claude-relay/relay/1.1.3" '{plugins:{"relay@claude-relay":[{installPath:$p}]}}' > "$RELAY_INSTALLED_PLUGINS"
+  usage 1200
+  CLAUDE_PLUGIN_ROOT="$BATS_TEST_DIRNAME/.." run stop
+  [[ "$output" == *'"decision": "block"'* ]]
 }

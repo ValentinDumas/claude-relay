@@ -4,7 +4,8 @@ HOOK="$BATS_TEST_DIRNAME/../scripts/relay-resume.py"
 
 setup() {
   export RELAY_ROOT="$BATS_TEST_TMPDIR/relay"
-  unset RELAY_RESUME CLAUDE_PROJECT_DIR
+  unset RELAY_RESUME CLAUDE_PROJECT_DIR CLAUDE_PLUGIN_ROOT
+  export RELAY_INSTALLED_PLUGINS="$BATS_TEST_TMPDIR/installed_plugins.json"
   PROJ="$BATS_TEST_TMPDIR/monprojet"
   mkdir -p "$PROJ" "$RELAY_ROOT/monprojet"
 }
@@ -159,4 +160,30 @@ start() { jq -cn --arg c "$PROJ" --arg s "${1:-clear}" --arg i "${2:-s1}" '{hook
   echo "a.md" > "$RELAY_ROOT/arbre/.pending-s1"
   run bash -c "jq -cn --arg c '$BATS_TEST_TMPDIR/arbre' '{hook_event_name:\"SessionStart\", source:\"clear\", session_id:\"s1\", cwd:\$c}' | python3 -S '$HOOK'"
   [ "$status" -eq 0 ]; [[ "$output" == *'## Objectif'* ]]; [ ! -e "$RELAY_ROOT/arbre/.pending-s1" ]
+}
+
+# --- Plugin updated during the session ----------------------------------------------------------
+
+@test "hook from an older cached copy than the installed one: pointer left for the current one" {
+  CACHE="$BATS_TEST_TMPDIR/cache/claude-relay/relay"; mkdir -p "$CACHE/1.1.2" "$CACHE/1.1.3"
+  jq -n --arg p "$CACHE/1.1.3" '{plugins:{"relay@claude-relay":[{installPath:$p}]}}' > "$RELAY_INSTALLED_PLUGINS"
+  echo "## Objectif" > "$RELAY_ROOT/monprojet/a.md"; echo "a.md" > "$RELAY_ROOT/monprojet/.pending-s1"
+  CLAUDE_PLUGIN_ROOT="$CACHE/1.1.2" run start
+  [ "$status" -eq 0 ]; [ -z "$output" ]; [ -e "$RELAY_ROOT/monprojet/.pending-s1" ]
+  CLAUDE_PLUGIN_ROOT="$CACHE/1.1.3" run start
+  [[ "$output" == *'## Objectif'* ]]; [ ! -e "$RELAY_ROOT/monprojet/.pending-s1" ]
+}
+
+@test "plugin updated after this process started: relaunch notice, relay still injected" {
+  jq -n '{plugins:{"relay@claude-relay":[{installPath:"/x", lastUpdated:"2099-01-01T00:00:00.000Z"}]}}' > "$RELAY_INSTALLED_PLUGINS"
+  echo "## Objectif" > "$RELAY_ROOT/monprojet/a.md"; echo "a.md" > "$RELAY_ROOT/monprojet/.pending-s1"
+  run start
+  [[ "$output" == *'"systemMessage": "[relay] plugin mis à jour depuis le lancement de Claude'* ]]
+  [[ "$output" == *'## Objectif'* ]]
+}
+
+@test "plugin updated before this process started: no notice" {
+  jq -n '{plugins:{"relay@claude-relay":[{installPath:"/x", lastUpdated:"2020-01-01T00:00:00.000Z"}]}}' > "$RELAY_INSTALLED_PLUGINS"
+  run start startup
+  [ "$status" -eq 0 ]; [ -z "$output" ]
 }

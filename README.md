@@ -178,6 +178,14 @@ chaînage, et l'écriture du pointeur `printf … > <relais>/…/.pending-<id>` 
 - **Fonction shell en retard sur le plugin** : la fonction vient du clone de la marketplace, les
   hooks du cache de la version installée. Après `/plugin marketplace update claude-relay`, ouvrir
   un nouveau terminal.
+- **Plugin mis à jour en cours de session** : aucun relais automatique, ou un `/clear` qui ne
+  réinjecte rien. Claude garde les hooks des versions chargées à son lancement, et la nouvelle
+  version ne s'y ajoute qu'en partie ; deux protocoles se croisent alors (session du 2026-12-16 :
+  hooks 1.0.0 à 1.1.1 contre une handoff 1.1.2). Depuis la 1.1.3, un hook lancé depuis une copie
+  du cache plus ancienne que la version installée ne fait rien, et la reprise affiche
+  `[relay] plugin mis à jour depuis le lancement de Claude : relance la session…`. Relancer
+  `claude`. Les versions d'avant la 1.1.3 n'ont pas ce garde-fou : une session ouverte avant la
+  mise à jour vers la 1.1.3 se relance aussi.
 - **`python3: command not found` dans les hooks** : le `PATH` vu par Claude Code n'a pas
   `python3` ; l'installer ou l'ajouter au `PATH` du shell qui lance `claude`.
 
@@ -192,7 +200,7 @@ chaînage, et l'écriture du pointeur `printf … > <relais>/…/.pending-<id>` 
 skills/handoff/      skill qui écrit le fichier de relais (+ evals/)
 hooks/hooks.json     branchement des hooks
 scripts/             relay-auto.py (alertes, verrou, sortie), relay-resume.py (SessionStart),
-                     relay-on-compact.py (PostCompact)
+                     relay-on-compact.py (PostCompact), relay_version.py (version périmée)
 shell/               fonction claude_relay
 tests/               contrats bats : bats tests/   (requiert bats et jq)
 ```
