@@ -66,7 +66,9 @@ reprise : c'est un secours si la session reprise meurt avant sa propre handoff. 
 de session, `relay-resume.py` supprime les fichiers de relais (`.consumed/` et résumés de
 compaction compris), pointeurs et `.resume-*` de plus de `RELAY_TTL_DAYS` jours (7 par défaut,
 `0` = jamais), sauf le relais que nomme un pointeur encore valide, et les `.sid-*` d'un processus
-terminé, puis retire les dossiers de projet restés vides.
+terminé, puis retire les dossiers de projet restés vides. Un pointeur orphelin (plus vieux
+d'une heure, session absente de tout `.sid-*` vivant, nommé par aucun `.resume-*` : session
+fermée sans `/clear`) voit son relais archivé dans `.consumed/` et disparaît, sans injection.
 
 ## Installation
 

@@ -187,3 +187,39 @@ start() { jq -cn --arg c "$PROJ" --arg s "${1:-clear}" --arg i "${2:-s1}" '{hook
   run start startup
   [ "$status" -eq 0 ]; [ -z "$output" ]
 }
+
+aged() { python3 -c 'import os, sys, time; t = time.time() - 7200; [os.utime(p, (t, t)) for p in sys.argv[1:]]' "$@"; }
+
+orphan_setup() {
+  echo "## Objectif" > "$RELAY_ROOT/monprojet/a.md"
+  echo "a.md" > "$RELAY_ROOT/monprojet/.pending-s9"
+  aged "$RELAY_ROOT/monprojet/.pending-s9"
+}
+
+@test "orphan pointer (dead session, older than an hour): relay archived, pointer removed" {
+  orphan_setup
+  run start startup s1
+  [ "$status" -eq 0 ]; [ -z "$output" ]
+  [ ! -e "$RELAY_ROOT/monprojet/.pending-s9" ]; [ ! -e "$RELAY_ROOT/monprojet/a.md" ]
+  [ -n "$(find "$RELAY_ROOT/monprojet/.consumed/a.md" -mmin -5)" ]
+}
+
+@test "orphan check: the pointer of a live session is kept" {
+  orphan_setup
+  echo s9 > "$RELAY_ROOT/.sid-$$"
+  run start startup s1
+  [ -e "$RELAY_ROOT/monprojet/.pending-s9" ]; [ -e "$RELAY_ROOT/monprojet/a.md" ]
+}
+
+@test "orphan check: a pointer named by .resume (relaunch under way) is kept" {
+  orphan_setup
+  echo "$RELAY_ROOT/monprojet/.pending-s9" > "$RELAY_ROOT/.resume-777"
+  run start startup s1
+  [ -e "$RELAY_ROOT/monprojet/.pending-s9" ]; [ -e "$RELAY_ROOT/monprojet/a.md" ]
+}
+
+@test "orphan check: a pointer younger than an hour is kept" {
+  echo "a.md" > "$RELAY_ROOT/monprojet/.pending-s9"; echo x > "$RELAY_ROOT/monprojet/a.md"
+  run start startup s1
+  [ -e "$RELAY_ROOT/monprojet/.pending-s9" ]
+}

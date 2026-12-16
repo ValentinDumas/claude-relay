@@ -18,7 +18,9 @@ Which session is replaced:
 The injected relay moves to `<projet>/.consumed/`, dated at that moment: a backup if the resumed
 session dies before its own handoff. On every SessionStart, before anything else, relay files
 (`.consumed/` included, compaction summaries too) older than RELAY_TTL_DAYS (default 7, 0 = never)
-are deleted, except the one a `.pending` names; project folders left empty are removed.
+are deleted, except the one a `.pending` names; project folders left empty are removed. After the
+resume, an orphan pointer (older than an hour, its session in no live `.sid-*`, named by no
+`.resume-*`: a session closed without `/clear`) is removed and its relay archived, not injected.
 A hook from an older copy of the plugin than the installed one does nothing; when the plugin was
 updated after this claude process started, the current one tells the user to relaunch the
 session (relay_version.py).
@@ -34,6 +36,7 @@ from relay_version import stale, updated_since_launch
 
 RELAY_ROOT = os.environ.get("RELAY_ROOT", os.path.expanduser("~/.claude/relay"))
 TTL_DAYS = float(os.environ.get("RELAY_TTL_DAYS", "7"))
+ORPHAN_AGE = 3600  # seconds: covers a live session whose .sid is missing
 
 
 def project(cwd):
@@ -98,6 +101,47 @@ def purge():
                 pass
 
 
+def archive(relay):
+    """Moves a relay file to its project's `.consumed/`, dated now; returns the new path."""
+    path = os.path.join(os.path.dirname(relay), ".consumed", os.path.basename(relay))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    os.replace(relay, path)
+    os.utime(path)
+    return path
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def archive_orphans():
+    """A pointer older than ORPHAN_AGE whose session lives in no `.sid-*` and that no `.resume-*`
+    names will never be consumed (session ended without `/clear`): its relay is archived."""
+    if not os.path.isdir(RELAY_ROOT):
+        return
+    live, resuming = set(), set()
+    for e in os.scandir(RELAY_ROOT):
+        if e.name.startswith(".sid-") and alive(e.name[5:]):
+            live.add(read(e.path))
+        elif e.name.startswith(".resume-"):
+            resuming.add(read(e.path))
+    limit = time.time() - ORPHAN_AGE
+    for proj in os.scandir(RELAY_ROOT):
+        if not proj.is_dir():
+            continue
+        for e in os.scandir(proj.path):
+            if (e.is_file() and e.name.startswith(".pending-") and e.stat().st_mtime < limit
+                    and e.name[9:] not in live and e.path not in resuming):
+                relay = os.path.join(proj.path, read(e.path))
+                os.remove(e.path)
+                if os.path.isfile(relay):
+                    archive(relay)
+
+
 def replaced_pointer(event):
     """Pointer of the session this one replaces, None if there is none."""
     source = event.get("source")
@@ -150,12 +194,9 @@ def resume_context():
         return None
     with open(relay) as f:
         body = f.read()
-    archive = os.path.join(os.path.dirname(relay), ".consumed", os.path.basename(relay))
-    os.makedirs(os.path.dirname(archive), exist_ok=True)
-    os.replace(relay, archive)
-    os.utime(archive)
+    archived = archive(relay)
     purge_note = f"purgé après {TTL_DAYS:g} jours" if TTL_DAYS > 0 else "jamais purgé"
-    return f"[relay] Reprendre depuis {archive} (archivé par le hook, {purge_note}) :\n\n{body}"
+    return f"[relay] Reprendre depuis {archived} (archivé par le hook, {purge_note}) :\n\n{body}"
 
 
 def main():
@@ -163,6 +204,7 @@ def main():
         return
     purge()
     context = resume_context()
+    archive_orphans()
     notice = UPDATED_MSG if updated_since_launch(claude_pid() or os.getppid()) else None
     if not (context or notice):
         return
