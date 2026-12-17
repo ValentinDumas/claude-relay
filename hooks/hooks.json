@@ -12,6 +12,9 @@
     "PostCompact": [
       { "matcher": "auto|manual", "hooks": [ { "type": "command", "command": "python3 -S \"${CLAUDE_PLUGIN_ROOT}/scripts/relay-on-compact.py\"" } ] }
     ],
+    "UserPromptSubmit": [
+      { "hooks": [ { "type": "command", "command": "python3 -S \"${CLAUDE_PLUGIN_ROOT}/scripts/relay-title.py\"" } ] }
+    ],
     "SessionStart": [
       { "matcher": "startup|clear|compact|resume", "hooks": [ { "type": "command", "command": "python3 -S \"${CLAUDE_PLUGIN_ROOT}/scripts/relay-resume.py\"" } ] }
     ]

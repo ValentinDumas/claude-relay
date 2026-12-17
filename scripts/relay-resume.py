@@ -21,6 +21,11 @@ session dies before its own handoff. On every SessionStart, before anything else
 are deleted, except the one a `.pending` names; project folders left empty are removed. After the
 resume, an orphan pointer (older than an hour, its session in no live `.sid-*`, named by no
 `.resume-*`: a session closed without `/clear`) is removed and its relay archived, not injected.
+Title: the session that resumes a relay keeps the title of the one it replaces (last `/rename`,
+else last generated title, read from the replaced transcript next to the event's
+`transcript_path`), written to `<relay>/.title-<new session id>`. Claude ignores a SessionStart
+title after `/clear`: relay-title.py sets it at the first prompt. A compaction keeps its session,
+hence its title.
 A hook from an older copy of the plugin than the installed one does nothing; when the plugin was
 updated after this claude process started, the current one tells the user to relaunch the
 session (relay_version.py).
@@ -74,7 +79,7 @@ def purge():
         return
     limit = time.time() - TTL_DAYS * 86400
     for e in os.scandir(RELAY_ROOT):
-        if e.is_file() and (e.name.startswith(".resume-") and e.stat().st_mtime < limit
+        if e.is_file() and (e.name.startswith((".resume-", ".title-")) and e.stat().st_mtime < limit
                             or e.name.startswith(".sid-") and not alive(e.name[5:])):
             os.remove(e.path)
     for proj in os.scandir(RELAY_ROOT):
@@ -177,6 +182,40 @@ def replaced_pointer(event):
     return None
 
 
+def last_title(transcript):
+    """Last `/rename` title of a transcript, else its last generated title, "" if none. Searched
+    from the end: a long transcript is not parsed line by line."""
+    try:
+        with open(transcript, "rb") as f:
+            data = f.read()
+    except OSError:
+        return ""
+    for kind, field in (("custom-title", "customTitle"), ("ai-title", "aiTitle")):
+        end = len(data)
+        while (hit := data.rfind(kind.encode(), 0, end)) >= 0:
+            start = data.rfind(b"\n", 0, hit) + 1
+            stop = data.find(b"\n", hit)
+            end = start
+            try:
+                entry = json.loads(data[start:None if stop < 0 else stop])
+            except ValueError:
+                continue
+            if isinstance(entry, dict) and entry.get("type") == kind and entry.get(field):
+                return entry[field]
+    return ""
+
+
+def keep_title(event, pending):
+    """Hands the replaced session's title to relay-title.py, keyed on the new session id."""
+    old, new = os.path.basename(pending)[len(".pending-"):], event.get("session_id")
+    if not (old and new and old != new and event.get("transcript_path")):
+        return
+    title = last_title(os.path.join(os.path.dirname(event["transcript_path"]), f"{old}.jsonl"))
+    if title:
+        with open(os.path.join(RELAY_ROOT, f".title-{new}"), "w") as f:
+            f.write(title)
+
+
 UPDATED_MSG = ("[relay] plugin mis à jour depuis le lancement de Claude : relance la session pour que "
                "le relais automatique marche")
 
@@ -192,6 +231,7 @@ def resume_context():
     os.remove(pending)
     if not os.path.isfile(relay):
         return None
+    keep_title(event, pending)
     with open(relay) as f:
         body = f.read()
     archived = archive(relay)

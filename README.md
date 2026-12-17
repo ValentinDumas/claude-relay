@@ -55,6 +55,14 @@ Une fois la handoff écrite (`~/.claude/relay/<projet>/<date>-<slug>.md` et son 
 
 La session reprise annonce d'abord la prochaine étape et les pièges : comparer avec l'attendu.
 
+**Titre conservé.** La session reprise garde le titre de celle qu'elle remplace (le dernier
+`/rename`, sinon le titre généré par Claude), au lieu de « Reprise depuis le relay ». Au
+démarrage, `relay-resume.py` lit ce titre dans le transcript remplacé et le dépose dans
+`~/.claude/relay/.title-<id de la session neuve>` ; au premier prompt, `relay-title.py`
+(UserPromptSubmit) le pose comme titre de session (champ `sessionTitle`), puis supprime le fichier.
+Claude ignore un titre posé au démarrage après un `/clear`, d'où ce passage par le premier prompt,
+commun à toutes les reprises. Une chaîne de relais garde donc le même titre.
+
 **Une session, un pointeur.** Le pointeur porte l'id de la session qui l'écrit : deux sessions
 ouvertes sur le même dépôt (ou sur deux dépôts de même nom) ne se prennent jamais leur relais.
 Après un `/clear`, Claude change d'id de session sans changer de processus ; `relay-resume.py`
@@ -64,7 +72,7 @@ démarrage de session.
 **Nettoyage.** Un relais injecté passe dans `~/.claude/relay/<projet>/.consumed/`, daté de la
 reprise : c'est un secours si la session reprise meurt avant sa propre handoff. À chaque démarrage
 de session, `relay-resume.py` supprime les fichiers de relais (`.consumed/` et résumés de
-compaction compris), pointeurs et `.resume-*` de plus de `RELAY_TTL_DAYS` jours (7 par défaut,
+compaction compris), pointeurs, `.resume-*` et `.title-*` de plus de `RELAY_TTL_DAYS` jours (7 par défaut,
 `0` = jamais), sauf le relais que nomme un pointeur encore valide, et les `.sid-*` d'un processus
 terminé, puis retire les dossiers de projet restés vides. Un pointeur orphelin (plus vieux
 d'une heure, session absente de tout `.sid-*` vivant, nommé par aucun `.resume-*` : session
@@ -202,7 +210,8 @@ chaînage, et l'écriture du pointeur `printf … > <relais>/…/.pending-<id>` 
 skills/handoff/      skill qui écrit le fichier de relais (+ evals/)
 hooks/hooks.json     branchement des hooks
 scripts/             relay-auto.py (alertes, verrou, sortie), relay-resume.py (SessionStart),
-                     relay-on-compact.py (PostCompact), relay_version.py (version périmée)
+                     relay-title.py (UserPromptSubmit, titre), relay-on-compact.py (PostCompact),
+                     relay_version.py (version périmée)
 shell/               fonction claude_relay
 tests/               contrats bats : bats tests/   (requiert bats et jq)
 ```

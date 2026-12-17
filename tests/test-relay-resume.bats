@@ -223,3 +223,61 @@ orphan_setup() {
   run start startup s1
   [ -e "$RELAY_ROOT/monprojet/.pending-s9" ]
 }
+
+# --- Title of the replaced session --------------------------------------------------------------
+
+titled() {  # titled <source> <new sid>: SessionStart whose transcript sits next to the old one's
+  jq -cn --arg c "$PROJ" --arg s "$1" --arg i "$2" --arg t "$BATS_TEST_TMPDIR/tr/$2.jsonl" \
+    '{hook_event_name:"SessionStart", source:$s, session_id:$i, cwd:$c, transcript_path:$t}' | python3 -S "$HOOK"
+}
+
+title_setup() {  # title_setup <transcript lines…> of the replaced session s1
+  mkdir -p "$BATS_TEST_TMPDIR/tr"
+  printf '%s\n' "$@" > "$BATS_TEST_TMPDIR/tr/s1.jsonl"
+  echo "## Objectif" > "$RELAY_ROOT/monprojet/a.md"
+  echo "a.md" > "$RELAY_ROOT/monprojet/.pending-s1"
+  start startup s1
+}
+
+@test "title: the last ai-title of the replaced session is kept for the new one" {
+  title_setup '{"type":"ai-title","aiTitle":"Ancien"}' '{"type":"user"}' '{"type":"ai-title","aiTitle":"Refonte du filtre"}'
+  run titled clear s2
+  [[ "$output" == *'## Objectif'* ]]
+  [ "$(cat "$RELAY_ROOT/.title-s2")" = "Refonte du filtre" ]
+}
+
+@test "title: a custom title (/rename) wins over a later ai-title" {
+  title_setup '{"type":"custom-title","customTitle":"Mon objet"}' '{"type":"ai-title","aiTitle":"Autre"}'
+  titled clear s2 >/dev/null
+  [ "$(cat "$RELAY_ROOT/.title-s2")" = "Mon objet" ]
+}
+
+@test "title: relaunch by claude_relay (startup) keeps it too" {
+  title_setup '{"type":"ai-title","aiTitle":"Refonte du filtre"}'
+  echo "$RELAY_ROOT/monprojet/.pending-s1" > "$RELAY_ROOT/.resume-777"
+  RELAY_RESUME=1 RELAY_WRAPPER_PID=777 titled startup s2 >/dev/null
+  [ "$(cat "$RELAY_ROOT/.title-s2")" = "Refonte du filtre" ]
+}
+
+@test "title: none in the replaced transcript, or no transcript: no title file" {
+  title_setup '{"type":"user"}'
+  titled clear s2 >/dev/null
+  [ ! -e "$RELAY_ROOT/.title-s2" ]
+  rm "$BATS_TEST_TMPDIR/tr/s1.jsonl"; echo "a.md" > "$RELAY_ROOT/monprojet/.pending-s2"
+  echo "## Objectif" > "$RELAY_ROOT/monprojet/a.md"
+  titled clear s3 >/dev/null
+  [ ! -e "$RELAY_ROOT/.title-s3" ]
+}
+
+@test "title: a compaction keeps its own session, no title file" {
+  title_setup '{"type":"ai-title","aiTitle":"Refonte du filtre"}'
+  run titled compact s1
+  [[ "$output" == *'## Objectif'* ]]; [ ! -e "$RELAY_ROOT/.title-s1" ]
+}
+
+@test "purge: a .title older than 7 days goes" {
+  echo x > "$RELAY_ROOT/.title-vieux"; touch -t 202001010000 "$RELAY_ROOT/.title-vieux"
+  echo x > "$RELAY_ROOT/.title-recent"
+  start >/dev/null
+  [ ! -e "$RELAY_ROOT/.title-vieux" ]; [ -e "$RELAY_ROOT/.title-recent" ]
+}
